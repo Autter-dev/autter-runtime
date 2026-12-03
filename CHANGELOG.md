@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+Packages: `runtime-browser` 1.11.0, `otlp-ingester` 1.21.0.
+
+### Silent failures: clicks and forms that do nothing
+
+- `runtime-browser`: reports three failures that throw no error, on by default. A dead click is a click on a button, link or `[role=button]` after which nothing happens within 1.5 s. A rage click is three dead clicks on one control within 2 s. A rejected form is one refused twice, by the browser's own validation or by a 400, 409 or 422 answer to its submit. Each is an `outcome` event with severity `warning`, at most once per control per page load and at most 20 per page load.
+- `runtime-browser`: turn it off with `initAutterBrowser({ ..., captureInteractions: false })`. `captureActions: false` turns it off too. Dead clicks also need the request hooks (`captureNetworkFailures`).
+- `runtime-browser`: name a control with `data-autter-action`, and leave out a control whose clicks are meant to do nothing with `data-autter-ignore`. Clicks inside an element with `data-autter-ignore` are not watched.
+- `runtime-browser`: `trackGoal(name, props?)` sends a `track_event` named `goal:<name>`. The name is 1 to 80 letters, digits, `_`, `.` or `-`; any other name is ignored with one `console.warn`.
+- `otlp-ingester`: groups the signals by a `control-v1` fingerprint of the group (`click` for dead and rage clicks, `submit` for rejected forms), the route template and the control key. Dead and rage clicks on one control form one issue. An event with a missing or malformed context is stored as a plain outcome.
+- No new event type is added. The signals travel as existing `outcome` events, so older relays and ingesters store them as ordinary outcomes.
+
 ## [1.23.1] - 2026-11-27
 
 Packages: `runtime-browser` 1.10.1, `runtime-node` 1.19.1, `runtime-edge` 1.6.1, `runtime-next` 1.12.1, `runtime-cli` 1.6.1, `otlp-ingester` 1.20.1. No code changes from 1.23.0.

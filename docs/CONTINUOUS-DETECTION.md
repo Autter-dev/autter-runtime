@@ -168,6 +168,38 @@ enough evidence to prepare a PR. Never put a server key in the browser bundle.
 All automatically prepared fixes are draft PRs. Repository owners can turn
 expanded detection or automatic drafts off in Runtime Overview.
 
+## Silent browser failures
+
+A page can fail without throwing: a button that does nothing, a control
+clicked over and over, a form rejected again and again. The browser SDK reports
+these as three warning-level error types, so they never count as crashes or
+errors:
+
+| Error type | Meaning |
+| --- | --- |
+| `DeadClick` | a click on a control produced no visible effect |
+| `RageClick` | rapid repeated clicks on one control |
+| `FormRejected` | a form submission refused repeatedly |
+
+They travel as the existing `outcome` event (`severity: "warning"`, name
+`autter.interaction.<dead_click|rage_click|form_rejected>`), so an older relay
+or ingester still stores them as ordinary outcomes. The context carries
+`autter.interaction`, `autter.control` (a stable key such as
+`click:main>form>button.2`, only `[a-z0-9:>_.-]`, at most 160 characters),
+`autter.control.route` (the route with ids collapsed, e.g. `/orders/:id`) and
+the click counts. An event whose context is missing or malformed is stored as a
+plain outcome.
+
+Occurrences group by the `control-v1` fingerprint: sha256 of `control-v1`,
+the group, the route and the control key, joined with a NUL byte, cut to 32 hex
+characters. The group is `click` for `DeadClick` and `RageClick` (one issue for
+both) and `submit` for `FormRejected`. An explicit fingerprint set in the SDK
+still wins. `autter.interaction.blocked: true` marks a signal the SDK suspects
+is noise (offline, a blocked script).
+
+A goal is a `track_event` named `goal:<name>`; it is counted on the route
+`event:goal:<name>` like any other event.
+
 ## Rollout order
 
 Deploy the ingester first so it creates the profile and source map ClickHouse

@@ -98,6 +98,61 @@ initAutterBrowser({
 });
 ```
 
+## Silent failures
+
+Some failures throw nothing. The tracker notices three of them, on by default:
+
+- **Dead click**: a button, link or `[role=button]` was clicked and, within
+  1.5 s, nothing happened: no change to the page, no request, no navigation,
+  no focus change, no scroll.
+- **Rage click**: three or more dead clicks on the same control within 2 s.
+- **Form rejected**: the same form was rejected twice, by the browser's own
+  validation or by a 400, 409 or 422 answer to its submit. A successful
+  submit starts the count again.
+
+Each is an `outcome` event with severity `warning` (`errorType` `DeadClick`,
+`RageClick` or `FormRejected`), at most once per control per page load and at
+most 20 per page load. It carries:
+
+| Context key | Value |
+| --- | --- |
+| `autter.interaction` | `dead_click`, `rage_click` or `form_rejected` |
+| `autter.control` | The control's name, e.g. `click:save-settings` or `click:main>form>button.2` |
+| `autter.control.route` | The route with ids collapsed: `/orders/:id` |
+| `autter.control.clicks` / `autter.control.dead` | Clicks (or submits) on this page load, and how many did nothing (or were rejected) |
+| `autter.interaction.blocked` | `true` when the page was offline or a script or request had already failed |
+
+The control is named from its `data-autter-action` attribute when it has one,
+otherwise from tag names only: its ancestors' tags and its position among its
+siblings. Text, values, ids, classes, hrefs and other attributes are never
+read or sent (a link's href is checked only for `mailto:`, `tel:`, `sms:` and
+`javascript:`, which are skipped).
+
+Give controls stable names, and leave out the ones that are meant to do nothing:
+
+```html
+<button data-autter-action="save-settings">Save</button>
+<div data-autter-ignore>…a widget whose clicks change nothing on the page…</div>
+```
+
+Clicks inside `<canvas>`, `<video>`, `<audio>`, `<iframe>`, editable regions,
+disabled controls, links that open a new tab or download, and clicks in the
+first second of the page are not watched. Neither are controls inside a web
+component, or beside a canvas or player (a map's zoom button): their effect
+can land where the page's DOM does not show it. A copy to the clipboard and
+a download built in memory count as an effect. Turn it off with
+`initAutterBrowser({ ..., captureInteractions: false })`; `captureActions:
+false` turns it off too. It needs `MutationObserver` and the request hooks
+(`captureNetworkFailures`) for dead clicks.
+
+Report a goal your users reach with `trackGoal(name, props?)`. It sends a
+`track_event` named `goal:<name>`; the name is 1 to 80 letters, digits, `_`,
+`.` or `-`, and any other name is ignored with one `console.warn`.
+
+```ts
+trackGoal("checkout.paid", { items: 3 });
+```
+
 ## Coded errors and request ids (1.4.0)
 
 `captureException` — and the automatic error and rejection listeners — read
@@ -315,6 +370,8 @@ coverage panel shows how many they left out.
 | `autterErrorFromResponse(response)` | `Promise<Error>` from a failed Response's JSON error body (or status text) |
 | `captureMessage(message, severity?, context?)` | Warnings/info without an exception (`"warning"` default); grouped and aggregated like errors |
 | `trackEvent(name, props?)` | Usage counter; aggregated server-side per minute |
+| `trackGoal(name, props?)` | A goal reached: `track_event` named `goal:<name>`, see [Silent failures](#silent-failures) |
+| `routeTemplate(path)` | A path with id-like segments collapsed to `:id` |
 | `setUser(id)` | **Opaque id only** — never an email |
 | `setContext(ctx)` | Attached to subsequent events |
 | `flush()` | Force-send the queue (also runs on page hide/unload) |

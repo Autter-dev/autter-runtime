@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { causeTexts } from "./cause-chain.js";
 import { normalizeMessage, occurrenceFingerprint } from "./fingerprint.js";
 import { manualFingerprint } from "./fingerprint-override.js";
+import { CONTROL_V1, controlV1Of } from "./fingerprint-control.js";
 import { parseStackFrames } from "./stack-frames.js";
 import type {
 	FingerprintCandidate,
@@ -179,8 +180,8 @@ export interface OccurrenceIdentity {
 
 /**
  * The candidate list the sink carries (contract §1/§4), in precedence order:
- *   manual-v1 (SDK override) → code-v1 (valid error code) → frames-v3 →
- *   message-v1 (legacy) → cause-v1 (RF-06).
+ *   manual-v1 (SDK override) → control-v1 (browser interaction signal) →
+ *   code-v1 (valid error code) → frames-v3 → message-v1 (legacy) → cause-v1 (RF-06).
  * A coded error's legacy identity IS code-v1, which outranks every auto
  * scheme, so its list is [manual-v1?, code-v1]; an uncoded one is
  * [manual-v1?, frames-v3, message-v1, cause-v1?].
@@ -210,6 +211,11 @@ export function occurrenceIdentity(
 	const candidates: FingerprintCandidate[] = [];
 	const manual = manualFingerprint(input);
 	if (manual) candidates.push({ scheme: "manual-v1", fingerprint: manual });
+	// Browser interaction signals (dead/rage click, rejected form) group by
+	// control; the candidate outranks the automatic schemes, which stay after
+	// it so a platform that does not know control-v1 falls back to them.
+	const control = controlV1Of(input);
+	if (control) candidates.push({ scheme: CONTROL_V1, fingerprint: control.fingerprint });
 	let record: FingerprintRecord | null = null;
 	let causeRecord: FingerprintRecord | null = null;
 	if (legacy.scheme === "code-v1") {

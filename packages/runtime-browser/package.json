@@ -1,6 +1,6 @@
 {
 	"name": "@autter/runtime-browser",
-	"version": "1.10.1",
+	"version": "1.11.0",
 	"description": "Tiny, dependency-free browser error and usage tracker for Autter Runtime (<10 KB gzipped)",
 	"license": "MIT",
 	"type": "module",
@@ -51,7 +51,7 @@
 		{
 			"name": "dist/index.js + dist/breadcrumbs.js",
 			"import": {
-				"dist/index.js": "{ initAutterBrowser, captureException, captureMessage, captureOutcome, trackEvent, setUser, setContext, flush, autterErrorFromResponse, scrubText, redactContext }",
+				"dist/index.js": "{ initAutterBrowser, captureException, captureMessage, captureOutcome, trackEvent, trackGoal, setUser, setContext, flush, autterErrorFromResponse, scrubText, redactContext }",
 				"dist/breadcrumbs.js": "{ enableBreadcrumbs, addBreadcrumb, clearBreadcrumbs }"
 			},
 			"limit": "11.2 KB"
@@ -59,7 +59,7 @@
 		{
 			"name": "dist/index.js + dist/tracing.js",
 			"import": {
-				"dist/index.js": "{ initAutterBrowser, captureException, captureMessage, captureOutcome, trackEvent, setUser, setContext, flush, autterErrorFromResponse, scrubText, redactContext }",
+				"dist/index.js": "{ initAutterBrowser, captureException, captureMessage, captureOutcome, trackEvent, trackGoal, setUser, setContext, flush, autterErrorFromResponse, scrubText, redactContext }",
 				"dist/tracing.js": "{ enableTracePropagation, disableTracePropagation }"
 			},
 			"limit": "10.6 KB"
@@ -67,7 +67,7 @@
 		{
 			"name": "dist/index.js + dist/filters.js",
 			"import": {
-				"dist/index.js": "{ initAutterBrowser, captureException, captureMessage, captureOutcome, trackEvent, setUser, setContext, flush, autterErrorFromResponse, scrubText, redactContext }",
+				"dist/index.js": "{ initAutterBrowser, captureException, captureMessage, captureOutcome, trackEvent, trackGoal, setUser, setContext, flush, autterErrorFromResponse, scrubText, redactContext }",
 				"dist/filters.js": "{ withFilters, createFilter }"
 			},
 			"limit": "10.4 KB"

@@ -1,8 +1,8 @@
 # Changelog
 
-## [Unreleased]
+## [1.24.0] - 2026-12-03
 
-Packages: `runtime-browser` 1.11.0, `otlp-ingester` 1.21.0.
+Packages: `runtime-browser` 1.11.0, `otlp-ingester` 1.21.0. The other packages are unchanged.
 
 ### Silent failures: clicks and forms that do nothing
 

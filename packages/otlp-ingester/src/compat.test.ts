@@ -151,3 +151,15 @@ test("docs/COMPATIBILITY.md's table is the manifest (node scripts/compat-table.m
 	const table = compatTableMarkdown();
 	for (const feature of COMPAT_MANIFEST.features) assert.ok(table.includes(`(\`${feature.id}\`) | ${feature.ingester}+ |`), feature.id);
 });
+
+test("browser-interactions rides the existing outcome event type: no new type, no migration", () => {
+	const feature = COMPAT_MANIFEST.features.find((f) => f.id === "browser-interactions");
+	assert.ok(feature);
+	assert.deepEqual(feature.migrations, []);
+	assert.ok(feature.sdks["@autter/runtime-browser"]);
+	assert.equal(feature.browserEvents, undefined);
+	assert.ok(browserPayloadSchema.safeParse({
+		version: 1, service: "s", environment: "e",
+		events: [{ type: "outcome", timestamp: new Date().toISOString(), name: "autter.interaction.dead_click", severity: "warning" }],
+	}).success);
+});

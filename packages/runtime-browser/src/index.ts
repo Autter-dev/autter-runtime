@@ -18,8 +18,10 @@ import { version as SDK_VERSION } from "../package.json";
 import type { Breadcrumb } from "./breadcrumbs";
 import { attachDebugIds } from "./debug-ids";
 import { takeFingerprint, type Fingerprint } from "./fingerprint";
+import { CONTROL, named, startInteractions } from "./interactions";
 
 export type { Fingerprint } from "./fingerprint";
+export { routeTemplate } from "./interactions";
 
 export interface AutterBrowserOptions {
 	/**
@@ -48,6 +50,11 @@ export interface AutterBrowserOptions {
 	captureTimings?: boolean;
 	/** Attach the last safe click or form action to failures (default true). */
 	captureActions?: boolean;
+	/**
+	 * Report failures that throw nothing: dead clicks, rage clicks and forms
+	 * rejected again and again (default true; off too when `captureActions` is false).
+	 */
+	captureInteractions?: boolean;
 	/**
 	 * An `Error` passed to `console.error` becomes an exception event marked
 	 * `autter.handled` / `autter.handling: "caught"`, with the rest of the
@@ -142,6 +149,10 @@ const TRAIL_MAX = 8;
 let trail: string[] = [];
 let clientCache: { browser: string; os: string } | undefined;
 let seenCspPolicyHash = "";
+/** A script or request already failed on this page: an interaction signal may be noise. */
+let noisy = false;
+/** Silent-failure detector (interactions.ts): 0 request started, 1 response, 2 route changed, 3 action. */
+let interact: ((kind: number, a?: any, b?: any) => void) | undefined;
 /** Errors already sent: a `console.error` of one is not sent again. */
 const sent = new WeakSet<object>();
 // Breadcrumbs live in the opt-in `@autter/runtime-browser/breadcrumbs`
@@ -528,6 +539,7 @@ function watchRoutes(): void {
 		const path = route();
 		if (path) pushTrail(`nav:${path}`);
 		crumbs?.add("navigation", path);
+		interact?.(2);
 	});
 	record();
 	try {
@@ -818,6 +830,17 @@ export function captureOutcome(name: string, message: string, context?: Record<s
 	});
 }
 
+/**
+ * A named goal reached ("signup", "checkout.paid"): a `track_event` named
+ * `goal:<name>`. The name is 1 to 80 letters, digits, "_", "." or "-".
+ */
+export function trackGoal(name: string, props?: Record<string, string | number | boolean>): void {
+	guard(() => {
+		if (typeof name == "string" && /^[\w.-]{1,80}$/.test(name)) trackEvent("goal:" + name, props);
+		else warnOnce("goal", "trackGoal() needs a name of 1 to 80 letters, digits, \"_\", \".\" or \"-\".");
+	});
+}
+
 /** Coarse usage signal — counts only, no PII in `props`. */
 export function trackEvent(
 	name: string,
@@ -856,6 +879,7 @@ function pathOf(url: string, fallback = ""): string {
 /** A failed fetch/XHR as a `request_failure` event. */
 function failure(message: string, errorType: string, path: string, started: number): BrowserEvent {
 	const event = baseEvent("request_failure", message);
+	if (errorType == "NetworkError") noisy = true;
 	event.name = path;
 	event.errorType = errorType;
 	event.durationMs = elapsed(started);
@@ -910,16 +934,15 @@ export function initAutterBrowser(options: AutterBrowserOptions): void {
 			if (!(target instanceof Element)) return;
 			const element = event.type === "submit"
 				? target.closest("form")
-				: target.closest("button, a, [role='button'], input[type='submit'], input[type='button']");
+				: target.closest(CONTROL);
 			if (!element) return;
 			// Application-owned labels are opt-in. Never read text, values, hrefs,
 			// arbitrary ids, or form data from the DOM.
-			const explicit = element.getAttribute("data-autter-action");
-			const label = explicit && /^[a-zA-Z0-9_.:-]{1,80}$/.test(explicit)
-				? explicit : element.tagName.toLowerCase();
+			const label = named(element) || element.tagName.toLowerCase();
 			lastAction = { name: `${event.type}:${label}`, at: Date.now(), route: route() };
 			pushTrail(lastAction.name);
 			crumbs?.add("click", lastAction.name);
+			interact?.(3, event, element);
 		};
 		document.addEventListener("click", rememberAction, true);
 		document.addEventListener("submit", rememberAction, true);
@@ -953,11 +976,13 @@ export function initAutterBrowser(options: AutterBrowserOptions): void {
 				path = pathOf(target);
 				method = init?.method || (input as Request).method;
 				[traced, traceId] = (!isTelemetry && tracer?.fetch(target, input, init)) || [init];
+				if (!isTelemetry) interact?.(0);
 			});
 			return originalFetch(input, traced).then((response) => {
 				guard(() => {
 					tracer?.settle(traceId);
 					if (isTelemetry) return;
+					interact?.(1, response.status);
 					crumbs?.add("request", method, path, response.status, elapsed(started));
 					if (response.status >= 500) {
 						const event = failure(`Request returned ${response.status}`, "HttpRequestError", path, started);
@@ -991,6 +1016,7 @@ export function initAutterBrowser(options: AutterBrowserOptions): void {
 				const [method, url] = xhrUrls.get(this) ?? [];
 				const target = String(url ?? "");
 				if (!target.includes(options.endpoint)) {
+					interact?.(0);
 					const started = performance.now();
 					const path = pathOf(target);
 					let recorded = false;
@@ -1005,6 +1031,7 @@ export function initAutterBrowser(options: AutterBrowserOptions): void {
 					const onError = () => record("Request failed", "NetworkError");
 					const onTimeout = () => record("Request timed out", "NetworkError");
 					this.addEventListener("loadend", () => guard(() => {
+						interact?.(1, this.status);
 						if (this.status < 500 && !recorded) crumbs?.add("request", method, path, this.status, elapsed(started));
 						if (this.status >= 500) {
 							let requestId: string | null = null;
@@ -1020,6 +1047,22 @@ export function initAutterBrowser(options: AutterBrowserOptions): void {
 			});
 			return Reflect.apply(originalSend, this, args);
 		};
+	}
+	if (options.captureActions !== false && options.captureInteractions !== false) {
+		guard(() => interact = startInteractions({
+			guard,
+			route,
+			blocked: () => noisy || navigator.onLine === false,
+			signal(kind, message, context) {
+				// "dead_click" → name autter.interaction.dead_click, errorType DeadClick.
+				const event = baseEvent("outcome", message);
+				event.severity = "warning";
+				event.name = "autter.interaction." + kind;
+				event.errorType = kind.replace(/(^|_)(.)/g, (_m, _s, c: string) => c.toUpperCase());
+				addContext(event, context);
+				enqueue(event);
+			},
+		}, network));
 	}
 	if (options.captureTimings !== false && typeof PerformanceObserver !== "undefined") {
 		try {
@@ -1042,6 +1085,7 @@ export function initAutterBrowser(options: AutterBrowserOptions): void {
 		const failedScript = target && target !== window && target.tagName === "SCRIPT" ? target : null;
 		const e = baseEvent("exception", failedScript ? "Script failed to load" : event.message || "Unknown error");
 		if (failedScript) {
+			noisy = true;
 			e.errorType = "ScriptLoadError";
 			const label = scriptLabel(failedScript.src);
 			if (label) e.filename = label;

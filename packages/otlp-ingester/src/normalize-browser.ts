@@ -3,6 +3,7 @@ import { liftErrorFields } from "./error-fields.js";
 import { fingerprintOverrideOf } from "./fingerprint-override.js";
 import { sanitizeRuntimeContext } from "./context.js";
 import { normalizeRoute } from "./fingerprint.js";
+import { interactionSignalOf } from "./fingerprint-control.js";
 import { scrubText } from "./redact.js";
 import { breadcrumbsField } from "./breadcrumbs.js";
 import { browserDebugIds } from "./source-maps.js";
@@ -250,11 +251,17 @@ export function normalizeBrowserPayload(
 			continue;
 		}
 
-		const severity = asSeverity(
-			event.severity,
-			TYPE_TO_SEVERITY[event.type] ?? "error",
-		);
 		const context = event.context ? scrubContext(event.context) : undefined;
+		// Silent-failure signals ride the `outcome` type (no new event type, so
+		// old relays and schemas pass them): a valid interaction context makes
+		// the event a DeadClick / RageClick / FormRejected warning that groups
+		// by control (control-v1, fingerprint-control.ts). Malformed: a plain outcome.
+		const interaction = event.type === "outcome" ? interactionSignalOf(context) : null;
+		// An interaction signal is a warning whatever the sender says: it is
+		// never a crash or a counted error (no error_count rollup below).
+		const severity = interaction
+			? "warning"
+			: asSeverity(event.severity, TYPE_TO_SEVERITY[event.type] ?? "error");
 		// runtime-browser 1.8.0 sends an Error passed to `console.error` with
 		// the log line as `autter.log.message` only (its bundle is size-capped):
 		// mark it the way the server SDKs mark a caught error.
@@ -275,8 +282,9 @@ export function normalizeBrowserPayload(
 			environment: payload.environment,
 			release: payload.release ?? null,
 			errorType:
-				event.errorType ?? TYPE_TO_ERROR_TYPE[event.type] ?? "Error",
-			message: event.type === "outcome" ? `${(event.name ?? "outcome").replace(EMAIL_VALUE_RE, REDACTED)}: ${event.message.replace(EMAIL_VALUE_RE, REDACTED)}`
+				interaction?.errorType ?? event.errorType ?? TYPE_TO_ERROR_TYPE[event.type] ?? "Error",
+			message: interaction ? event.message.replace(EMAIL_VALUE_RE, REDACTED)
+				: event.type === "outcome" ? `${(event.name ?? "outcome").replace(EMAIL_VALUE_RE, REDACTED)}: ${event.message.replace(EMAIL_VALUE_RE, REDACTED)}`
 				: event.type === "request_failure" ? `${normalizeRoute((event.name ?? "request").split("?")[0]!.replace(EMAIL_VALUE_RE, REDACTED))}: ${event.message}`
 				: event.message || "Unknown error",
 			stack: event.stack ?? null,

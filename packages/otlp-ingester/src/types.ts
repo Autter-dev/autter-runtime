@@ -180,7 +180,7 @@ export interface FrameSymbolication {
 /**
  * Every grouping scheme an issue identity can come from (contract §1).
  * The ingester computes `manual-v1`, `code-v1`, `frames-v3`, `message-v1`
- * and `cause-v1` (RF-06); `rule-v1` and `external-v1` exist only on the
+ * `cause-v1` (RF-06) and `control-v1` (browser interaction signals); `rule-v1` and `external-v1` exist only on the
  * platform.
  */
 export type FingerprintSchemeV2 =
@@ -190,6 +190,7 @@ export type FingerprintSchemeV2 =
 	| "frames-v3"
 	| "message-v1"
 	| "cause-v1"
+	| "control-v1"
 	| "external-v1";
 
 export interface FingerprintCandidate {

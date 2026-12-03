@@ -355,6 +355,15 @@ MANIFEST: dict[str, Any] = json.loads(
             "sdks": {
                 "@autter/runtime-node": "1.14.0"
             }
+        },
+        {
+            "id": "browser-interactions",
+            "title": "Silent browser failures (dead clicks, rage clicks, rejected forms) grouped by control (control-v1)",
+            "ingester": "1.21.0",
+            "migrations": [],
+            "sdks": {
+                "@autter/runtime-browser": "1.11.0"
+            }
         }
     ]
 }

@@ -57,6 +57,10 @@ Packages: `runtime-browser` 1.10.0, `runtime-node` 1.19.0, `runtime-edge` 1.6.0,
 - Getting started, Requests and errors, Compatibility, Source maps and the package READMEs describe the endpoint resolution, the environment defaults and the relay's `waitUntil`.
 - `runtime-browser`: the bundle grows by about 0.8 KB brotlied (`dist/index.js` 5.4 to 6.2 KB of its 10 KB gate).
 
+### `instrumentLlmClient` keeps the SDK's promise
+
+- `runtime-node`: `instrumentLlmClient` returned a plain `Promise` for every call, so `.withResponse()` and `.asResponse()` on an instrumented OpenAI or Anthropic client threw a `TypeError` in the app, which broke code that reads rate-limit headers or request ids. The SDK's own `APIPromise` is now returned, and the span ends when its body is parsed, whether through `await`, `.then()` or `.withResponse()`. A call read only through `.asResponse()` is not recorded, because its body is left for the caller.
+
 ## [1.22.0] - 2026-11-21
 
 Packages: `otlp-ingester` 1.19.0, `runtime-node` 1.18.0, `runtime-edge` 1.5.0, `runtime-browser` 1.9.0, `runtime-cli` 1.5.0. `runtime-next` is unchanged (it takes the new SDK versions through its `^` ranges).

@@ -57,6 +57,10 @@ Packages: `runtime-browser` 1.10.0, `runtime-node` 1.19.0, `runtime-edge` 1.6.0,
 - Getting started, Requests and errors, Compatibility, Source maps and the package READMEs describe the endpoint resolution, the environment defaults and the relay's `waitUntil`.
 - `runtime-browser`: the bundle grows by about 0.8 KB brotlied (`dist/index.js` 5.4 to 6.2 KB of its 10 KB gate).
 
+### Streams read with `toReadableStream()` or `tee()` are recorded
+
+- `runtime-node`: `instrumentLlmClient` ended the span of a streamed OpenAI or Anthropic call only when the stream was iterated. `new Response(stream.toReadableStream())` (the usual Next.js route handler) and `stream.tee()` read the stream without iterating it, so the span never ended and the call, its tokens and its cost were never exported. The stream is now instrumented at its own `iterator` source, so every way of reading it, and every branch of a tee, ends the span once, on completion, error or cancel. The result is the SDK's own stream object instead of a proxy of it.
+
 ## [1.22.0] - 2026-11-21
 
 Packages: `otlp-ingester` 1.19.0, `runtime-node` 1.18.0, `runtime-edge` 1.5.0, `runtime-browser` 1.9.0, `runtime-cli` 1.5.0. `runtime-next` is unchanged (it takes the new SDK versions through its `^` ranges).

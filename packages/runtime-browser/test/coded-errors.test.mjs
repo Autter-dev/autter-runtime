@@ -31,7 +31,7 @@ globalThis.XMLHttpRequest = FakeXHR;
 Object.defineProperty(globalThis, "navigator", { configurable: true, value: {
 	sendBeacon(_url, body) { sent.push(body); return true; },
 } });
-initAutterBrowser({ endpoint: "https://collector.example.test/v1/browser", service: "web", sessionTracking: false, captureTimings: false });
+initAutterBrowser({ endpoint: "https://collector.example.test/v1/browser", service: "web", sessionTracking: false, captureBehavior: false, captureTimings: false });
 
 async function drain() {
 	flush();

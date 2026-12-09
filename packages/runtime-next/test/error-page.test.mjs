@@ -13,7 +13,7 @@ globalThis.location = { href: "https://app.example.test/orders", pathname: "/ord
 Object.defineProperty(globalThis, "navigator", { configurable: true, value: {
 	sendBeacon(_url, body) { sent.push(body); return true; },
 } });
-client.initAutterBrowser({ endpoint: "/api/autter-runtime", service: "web", sessionTracking: false, captureTimings: false, captureNetworkFailures: false, captureLoggedErrors: false });
+client.initAutterBrowser({ endpoint: "/api/autter-runtime", service: "web", sessionTracking: false, captureBehavior: false, captureTimings: false, captureNetworkFailures: false, captureLoggedErrors: false });
 
 async function drain() {
 	client.flush();

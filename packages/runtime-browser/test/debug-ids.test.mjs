@@ -24,7 +24,7 @@ test("exceptions carry debugIds for the injected scripts in their stack, and onl
 		"not a stack": "ignored",
 	};
 
-	initAutterBrowser({ endpoint: "/api/autter-runtime", service: "web", sessionTracking: false, captureTimings: false, captureNetworkFailures: false });
+	initAutterBrowser({ endpoint: "/api/autter-runtime", service: "web", sessionTracking: false, captureBehavior: false, captureTimings: false, captureNetworkFailures: false });
 
 	const error = new Error("boom");
 	error.stack = [

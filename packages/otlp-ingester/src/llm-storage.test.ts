@@ -102,8 +102,9 @@ const close = (server: Server) =>
 	});
 
 test("migration 0024 adds the cache columns idempotently, with defaults, after every earlier migration", () => {
-	const last = MIGRATIONS.at(-1)!;
-	assert.equal(last.id, "0024-llm-cache-tokens");
+	const index = MIGRATIONS.findIndex((migration) => migration.id === "0024-llm-cache-tokens");
+	const last = MIGRATIONS[index]!;
+	assert.equal(MIGRATIONS[index - 1]!.id, "0023-readiness-and-sink-dead-letters");
 	assert.deepEqual(LLM_CACHE_COLUMNS, [
 		"cache_read_tokens UInt64 DEFAULT 0",
 		"cache_write_tokens UInt64 DEFAULT 0",

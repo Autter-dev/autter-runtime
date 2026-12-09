@@ -22,7 +22,7 @@ test("custom patterns ignore g/y, cut-off secrets are masked whole, hostile cont
 	initAutterBrowser({
 		endpoint: "/api/autter-runtime",
 		service: "web",
-		sessionTracking: false,
+		sessionTracking: false, captureBehavior: false,
 		captureTimings: false,
 		captureNetworkFailures: false,
 		captureActions: false,

@@ -48,7 +48,7 @@ test("errors carry browser, OS, route trail, and page scripts without a raw user
 	initAutterBrowser({
 		endpoint: "/api/autter-runtime",
 		service: "web",
-		sessionTracking: false,
+		sessionTracking: false, captureBehavior: false,
 		captureTimings: false,
 		captureNetworkFailures: false,
 	});

@@ -67,4 +67,4 @@ export function xhrTraceparent(url) {
 }
 
 /** The options the tests start the tracker with (no session ping, no timings). */
-export const TRACKER = { endpoint: "/api/autter-runtime", service: "web", sessionTracking: false, captureTimings: false };
+export const TRACKER = { endpoint: "/api/autter-runtime", service: "web", sessionTracking: false, captureBehavior: false, captureTimings: false };

@@ -43,10 +43,19 @@ export const named = (el: Element): string => {
 	return value && ACTION_RE.test(value) ? value : "";
 };
 
-/** A route with id-like segments collapsed: `/orders/482913/items/9f3c…` → `/orders/:id/items/:id`. */
+/**
+ * A route with id-like segments collapsed: `/orders/482913/items/9f3c…` →
+ * `/orders/:id/items/:id`. Anything after `?` or `#` is dropped. A segment
+ * becomes `:id` when it is a number, a UUID or 16+ hex digits; holds 6 or more
+ * digits (a phone number, `order-123456`); holds `@`, `%` (encoded text such
+ * as an email or a name), `=`, `+` or `~` (base64, a user's home); is longer
+ * than 80; or is longer than 19 and mixes letters with digits or upper with
+ * lower case (a token).
+ */
 export const routeTemplate = (path: string): string =>
-	String(path).split("/").map((s) =>
-		/^(\d+|[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}|[\da-f]{16,})$/i.test(s) || (s.length > 19 && /\d/.test(s) && /[a-z]/i.test(s))
+	String(path).split(/[?#]/)[0]!.split("/").map((s) =>
+		/^(\d+|[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}|[\da-f]{16,})$|(\d\D*){6}|[@%=+~]/i.test(s) || s.length > 80 ||
+			(s.length > 19 && /[a-z]/i.test(s) && /\d|[A-Z].*[a-z]|[a-z].*[A-Z]/.test(s))
 			? ":id"
 			: s,
 	).join("/");
@@ -67,7 +76,7 @@ function unseen(e: MouseEvent, el: Element): boolean {
 }
 
 /** `click:save-settings`, or `click:main>section>div>form>button.2` from tag names only. */
-function controlKey(group: string, el: Element): string {
+export function controlKey(group: string, el: Element): string {
 	let key = named(el).toLowerCase();
 	if (!key) {
 		let index = 1;

@@ -18,7 +18,7 @@ import { version as SDK_VERSION } from "../package.json";
 import type { Breadcrumb } from "./breadcrumbs";
 import { attachDebugIds } from "./debug-ids";
 import { takeFingerprint, type Fingerprint } from "./fingerprint";
-import { CONTROL, named, startInteractions } from "./interactions";
+import { CONTROL, controlKey, named, routeTemplate, startInteractions } from "./interactions";
 
 export type { Fingerprint } from "./fingerprint";
 export { routeTemplate } from "./interactions";
@@ -55,6 +55,23 @@ export interface AutterBrowserOptions {
 	 * rejected again and again (default true; off too when `captureActions` is false).
 	 */
 	captureInteractions?: boolean;
+	/**
+	 * Behaviour steps (default true): one `track_event` named `autter:step` per
+	 * route change, and one when the page hides or unloads, saying where the
+	 * user went: route templates, the last control used, time on the route
+	 * and controls used (as ranges), and the viewport class. No text, values,
+	 * query strings, ids or identity. `control` and `actions` need `captureActions`.
+	 */
+	captureBehavior?: boolean;
+	/** Share of sessions (tabs) that send behaviour steps, 0 to 1 (default 1); decided once per session. */
+	behaviorSampleRate?: number;
+	/**
+	 * `"required"`: usage events (`trackEvent`, `trackGoal`, behaviour steps)
+	 * and the session start are held in memory and sent only after `grantConsent()`, for the session.
+	 * Errors are sent either way. Default `"granted"`. The tracker shows no
+	 * banner: call `grantConsent()` / `revokeConsent()` from your own.
+	 */
+	consent?: "granted" | "required";
 	/**
 	 * An `Error` passed to `console.error` becomes an exception event marked
 	 * `autter.handled` / `autter.handling: "caught"`, with the rest of the
@@ -153,6 +170,25 @@ let seenCspPolicyHash = "";
 let noisy = false;
 /** Silent-failure detector (interactions.ts): 0 request started, 1 response, 2 route changed, 3 action. */
 let interact: ((kind: number, a?: any, b?: any) => void) | undefined;
+/**
+ * Behaviour steps: the path being visited ("" before the first, undefined when
+ * steps are off or this session is sampled out), when the visit started, the
+ * last control used there and how many, the session's step count, and
+ * whether the page is hidden after its exit step.
+ */
+let stepPath: string | undefined;
+let stepAt = 0;
+let stepControl = "";
+let stepActions = 0;
+let stepN = 0;
+let stepAway = false;
+/** Usage consent: 1 granted, 0 waiting for grantConsent() (usage held), 2 revoked (dropped). */
+let consent = 1;
+/** What waits for consent: usage events (goals and steps too) and the session start. Errors and timings never wait. */
+const needsConsent = (event: BrowserEvent) => event.type == "track_event" || event.type == "session_start";
+let held: BrowserEvent[] = [];
+/** A test browser (WebDriver, Autter's walk and synthetic checks): marked so its usage is kept out. */
+let synthetic = false;
 /** Errors already sent: a `console.error` of one is not sent again. */
 const sent = new WeakSet<object>();
 // Breadcrumbs live in the opt-in `@autter/runtime-browser/breadcrumbs`
@@ -234,16 +270,28 @@ function safeJson(): (this: unknown, key: string, value: unknown) => unknown {
 	};
 }
 
-function getSessionId(): string {
+/**
+ * A value kept for the tab's session (sessionStorage), or null; `make`
+ * creates and keeps it when missing. Without sessionStorage (privacy mode, a
+ * sandboxed frame) a made value lasts this page load only.
+ */
+function stored(key: string, make?: () => string): string | null {
+	let value: string | null = null;
 	try {
-		const KEY = "autter_sid";
-		const existing = sessionStorage.getItem(KEY);
-		if (existing) return existing;
-		const fresh = "s_" + uid();
-		sessionStorage.setItem(KEY, fresh);
-		return fresh;
+		value = sessionStorage.getItem(key);
+		if (!value && make) sessionStorage.setItem(key, value = make());
 	} catch {
-		return "s_" + uid();
+		/* No sessionStorage. */
+	}
+	return value || (make ? make() : null);
+}
+
+/** Keep (or with "" forget) a value for the tab's session. */
+function keep(key: string, value: string): void {
+	try {
+		value ? sessionStorage.setItem(key, value) : sessionStorage.removeItem(key);
+	} catch {
+		/* No sessionStorage. */
 	}
 }
 
@@ -534,10 +582,47 @@ function attachClient(event: BrowserEvent): void {
 	addContext(event, extra);
 }
 
+/** The label for `value`: labels[i] where `value` reached i of the ascending `edges`. */
+const bucket = (value: number, edges: number[], labels: string) => labels.split(" ")[edges.filter((edge) => value >= edge).length]!;
+
+/**
+ * A behaviour step: the visit to `stepPath` ends, for the path `to`, or with
+ * "" because the page hides or unloads. The first step of a page load has
+ * from "" (entry). Route templates only, cut to 300; time and controls as
+ * ranges; no identity, so not the app's setUser/setContext either.
+ */
+function step(to: string): void {
+	const from = stepPath;
+	if (from == null || to == from || !to && (!from || stepAway)) return;
+	const now = Date.now();
+	const event = baseEvent("track_event", "");
+	event.name = "autter:step";
+	delete event.route;
+	event.context = {
+		from: routeTemplate(from).slice(0, 300),
+		to: routeTemplate(to).slice(0, 300),
+		control: stepControl,
+		dwell: from ? bucket(now - stepAt, [1e3, 3e3, 1e4, 3e4, 12e4], "<1s 1-3s 3-10s 10-30s 30-120s >120s") : "",
+		actions: bucket(stepActions, [1, 2, 4, 8], "0 1 2-3 4-7 8+"),
+		viewport: bucket(window.innerWidth, [600, 1024, 1440], "phone tablet laptop desktop"),
+		n: stepN++,
+	};
+	keep("autter_steps", "1:" + stepN);
+	stepAway = !to;
+	if (to) stepPath = to;
+	stepAt = now;
+	stepControl = "";
+	stepActions = 0;
+	enqueue(event);
+}
+
 function watchRoutes(): void {
 	const record = () => guard(() => {
 		const path = route();
-		if (path) pushTrail(`nav:${path}`);
+		if (path) {
+			pushTrail(`nav:${path}`);
+			step(path);
+		}
 		crumbs?.add("navigation", path);
 		interact?.(2);
 	});
@@ -573,6 +658,9 @@ function enqueue(event: BrowserEvent, urgent?: boolean): void {
 
 function prepare(event: BrowserEvent, urgent?: boolean): void {
 	const kind = budget(event);
+	const usage = needsConsent(event);
+	// Consent revoked: usage events are not collected.
+	if (usage && consent > 1) return;
 	if (spent[kind]! + pending[kind]! >= MAX_EVENTS_PER_SESSION) {
 		warnOnce("cap" + kind, `${MAX_EVENTS_PER_SESSION} ${kind ? "usage events" : "errors"} sent from this page: more are dropped until it reloads.`);
 		return;
@@ -588,6 +676,9 @@ function prepare(event: BrowserEvent, urgent?: boolean): void {
 		}
 	}
 	attachClient(event);
+	// Also on each event, not only on the envelope: a relay older than 1.20
+	// rebuilds the envelope and drops the mark, but forwards context.
+	if (synthetic) addContext(event, { "autter.synthetic": true });
 	if (crumbs) event.breadcrumbs = crumbs.list(event.type);
 	tracer?.link(event);
 	// Scrub before beforeSend so the last-chance hook sees the final form.
@@ -616,6 +707,8 @@ function prepare(event: BrowserEvent, urgent?: boolean): void {
 		}
 	}
 	pending[budget(event)]!++;
+	// Waiting for consent: held (within the usage budget), sent by grantConsent().
+	if (usage && !consent) return void held.push(event);
 	queue.push(event);
 	if (queue.length >= MAX_QUEUE) {
 		send(false);
@@ -660,6 +753,8 @@ function serialise(events: BrowserEvent[]): string {
 		// SDK version: the ingester records it so version mismatches are
 		// visible (and checked server-side by the relay). Ignored by older ingesters.
 		sdk: SDK_VERSION,
+		// A test browser: the ingester keeps its sessions, goals and steps out.
+		...(synthetic ? { synthetic: true } : {}),
 		events: list,
 	});
 	try {
@@ -841,12 +936,13 @@ export function trackGoal(name: string, props?: Record<string, string | number |
 	});
 }
 
-/** Coarse usage signal — counts only, no PII in `props`. */
+/** Coarse usage signal — counts only, no PII in `props`. Names starting `autter:` are reserved. */
 export function trackEvent(
 	name: string,
 	props?: Record<string, string | number | boolean>,
 ): void {
 	guard(() => {
+		if (/^autter:/i.test(name)) return warnOnce("reserved", "trackEvent() names starting \"autter:\" are reserved.");
 		const event = baseEvent("track_event", "");
 		event.name = String(name).slice(0, 712);
 		if (props) addContext(event, props);
@@ -864,6 +960,34 @@ export function setUser(id: string | null): void {
 export function setContext(context: Record<string, unknown> | null): void {
 	guard(() => {
 		globalContext = context ?? undefined;
+	});
+}
+
+/**
+ * The visitor agreed (your consent banner): usage events held since the page
+ * loaded are sent, and later ones go out as they happen. Kept for the tab's
+ * session only. Errors never wait for consent.
+ */
+export function grantConsent(): void {
+	guard(() => {
+		consent = 1;
+		keep("autter_consent", "1");
+		for (const event of held.splice(0)) {
+			queue.push(event);
+			if (queue.length >= MAX_QUEUE) send(false);
+		}
+		if (queue.length) schedule(FLUSH_INTERVAL_MS);
+	});
+}
+
+/** The visitor said no, or withdrew: usage events not yet sent are dropped, and no more are collected. */
+export function revokeConsent(): void {
+	guard(() => {
+		consent = 2;
+		keep("autter_consent", "");
+		settle(held.concat(queue.filter(needsConsent)), false);
+		held = [];
+		queue = queue.filter((event) => !needsConsent(event));
 	});
 }
 
@@ -925,7 +1049,17 @@ export function initAutterBrowser(options: AutterBrowserOptions): void {
 	} catch {
 		/* No location. */
 	}
-	sessionId = getSessionId();
+	sessionId = stored("autter_sid", () => "s_" + uid())!;
+	guard(() => {
+		synthetic = navigator.webdriver === true || /Autter(Walk|SyntheticCheck)\//.test(navigator.userAgent);
+	});
+	if (options.consent == "required" && consent == 1 && !stored("autter_consent")) consent = 0;
+	// Sampled once per session: the decision is kept beside the step count.
+	const steps = options.captureBehavior !== false && stored("autter_steps", () => +(Math.random() < (options.behaviorSampleRate ?? 1)) + ":0")!.split(":");
+	if (steps && steps[0] == "1") {
+		stepPath = "";
+		stepN = +steps[1]! || 0;
+	}
 	initialized = true;
 	watchRoutes();
 	if (options.captureActions !== false) {
@@ -940,6 +1074,11 @@ export function initAutterBrowser(options: AutterBrowserOptions): void {
 			// arbitrary ids, or form data from the DOM.
 			const label = named(element) || element.tagName.toLowerCase();
 			lastAction = { name: `${event.type}:${label}`, at: Date.now(), route: route() };
+			// Behaviour steps: the last control used on this route, and how many.
+			if (stepPath != null && event.isTrusted !== false) guard(() => {
+				stepControl = controlKey(event.type, element);
+				stepActions++;
+			});
 			pushTrail(lastAction.name);
 			crumbs?.add("click", lastAction.name);
 			interact?.(3, event, element);
@@ -1152,10 +1291,20 @@ export function initAutterBrowser(options: AutterBrowserOptions): void {
 		}),
 	);
 
-	document.addEventListener("visibilitychange", () => {
-		if (document.visibilityState === "hidden") flush();
+	// Hidden or unloading: the exit step, then send. Back again: the visit's
+	// time restarts, so a step's dwell leaves out the time the page was hidden.
+	const leave = () => guard(() => {
+		step("");
+		send(true);
 	});
-	window.addEventListener("pagehide", flush);
+	document.addEventListener("visibilitychange", () => {
+		if (document.visibilityState === "hidden") leave();
+		else {
+			stepAway = false;
+			stepAt = Date.now();
+		}
+	});
+	window.addEventListener("pagehide", leave);
 
 	if (options.sessionTracking !== false) {
 		enqueue(baseEvent("session_start", ""));

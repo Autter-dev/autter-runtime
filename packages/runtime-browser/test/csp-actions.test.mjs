@@ -17,7 +17,7 @@ test("CSP blocks include a safe recent action without DOM text or URLs", async (
 	Object.defineProperty(globalThis, "navigator", { configurable: true, value: {
 		sendBeacon(_url, body) { sent.push(body); return true; },
 	} });
-	initAutterBrowser({ endpoint: "/api/autter-runtime", service: "web", sessionTracking: false, captureTimings: false, captureNetworkFailures: false });
+	initAutterBrowser({ endpoint: "/api/autter-runtime", service: "web", sessionTracking: false, captureBehavior: false, captureTimings: false, captureNetworkFailures: false });
 	listeners.get("click")({ type: "click", target: new Element() });
 	listeners.get("securitypolicyviolation")({
 		disposition: "enforce", effectiveDirective: "script-src-elem",

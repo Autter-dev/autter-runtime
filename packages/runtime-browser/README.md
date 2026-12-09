@@ -153,6 +153,70 @@ Report a goal your users reach with `trackGoal(name, props?)`. It sends a
 trackGoal("checkout.paid", { items: 3 });
 ```
 
+## Behaviour steps (1.12.0)
+
+How your users move through the app, with nothing they typed or read. On by
+default, the tracker sends one step each time the route changes
+(`history.pushState`, `replaceState`, back and forward) and one when the page
+hides or unloads. A step is a `track_event` named `autter:step` with this
+context:
+
+| Key | Value |
+| --- | --- |
+| `from` | The route left, as a template (`/orders/:id`); `""` on a page load's first step |
+| `to` | The route reached; `""` on the step sent when the page hides or unloads |
+| `control` | The last control used on `from`, named as in [Silent failures](#silent-failures) (`click:save-settings`); `""` when none |
+| `dwell` | Time on `from`: `<1s`, `1-3s`, `3-10s`, `10-30s`, `30-120s` or `>120s` (`""` on the first step). Time hidden does not count |
+| `actions` | Controls used on `from`: `0`, `1`, `2-3`, `4-7` or `8+` |
+| `viewport` | `phone` (under 600 px wide), `tablet` (under 1024), `laptop` (under 1440) or `desktop` |
+| `n` | The step's number in the tab's session, kept across page loads in `sessionStorage` |
+
+A step never carries text, input values, query strings, hashes, ids, the
+user's identity or the user agent. Route templates cut the query and hash and
+turn numbers, UUIDs, long hex, segments with six or more digits, `@`, `%`, `=`,
+`+` or `~`, and long tokens into `:id`; the ingester templates them again
+before storing. `control` and `actions` need `captureActions`. A hash-only
+router (`/#/orders`) changes no path, so it sends only the first and the last
+step.
+
+Steps count against the usage budget of 200 per page load. Turn them off with
+`captureBehavior: false`, or send them from a share of sessions:
+
+```ts
+initAutterBrowser({ ..., behaviorSampleRate: 0.25 }); // a quarter of tab sessions, whole or not at all
+```
+
+Names starting `autter:` are reserved for the tracker: `trackEvent("autter:…")`
+is ignored with one `console.warn`.
+
+## Consent
+
+With `consent: "required"`, usage events (`trackEvent`, `trackGoal` and
+behaviour steps) and the session start are held in memory until your consent banner calls
+`grantConsent()`; then they are sent, and later ones as they happen. A grant
+lasts for the tab's session (`sessionStorage`). `revokeConsent()` drops the
+usage events not yet sent and collects no more on this page. A page that
+unloads before consent sends none of them. Errors, failed requests and
+timings are sent at once either way. The tracker shows no banner of its
+own.
+
+```ts
+import { initAutterBrowser, grantConsent, revokeConsent } from "@autter/runtime-browser";
+
+initAutterBrowser({ endpoint: "/api/autter-runtime", service: "web-app", consent: "required" });
+banner.onAccept = grantConsent;
+banner.onDecline = revokeConsent;
+```
+
+## Test browsers
+
+A browser driven by WebDriver (`navigator.webdriver`), or whose user agent
+contains `AutterWalk/` or `AutterSyntheticCheck/`, is a test browser: its
+payloads carry `synthetic: true` and each event's context
+`autter.synthetic: true`. The ingester (1.22.0+) counts no session, usage
+event, goal or step from it, and stores its errors tagged
+`autter.synthetic: true`.
+
 ## Coded errors and request ids (1.4.0)
 
 `captureException` — and the automatic error and rejection listeners — read
@@ -369,9 +433,10 @@ coverage panel shows how many they left out.
 | `captureException(error, context?)` | Handled errors; fast-flushed; duck-types `code/why/fix/link/expected/requestId` |
 | `autterErrorFromResponse(response)` | `Promise<Error>` from a failed Response's JSON error body (or status text) |
 | `captureMessage(message, severity?, context?)` | Warnings/info without an exception (`"warning"` default); grouped and aggregated like errors |
-| `trackEvent(name, props?)` | Usage counter; aggregated server-side per minute |
+| `trackEvent(name, props?)` | Usage counter; aggregated server-side per minute. Names starting `autter:` are reserved and ignored |
 | `trackGoal(name, props?)` | A goal reached: `track_event` named `goal:<name>`, see [Silent failures](#silent-failures) |
-| `routeTemplate(path)` | A path with id-like segments collapsed to `:id` |
+| `grantConsent()`, `revokeConsent()` | With `consent: "required"`: send the held usage events, or drop them and stop; see [Consent](#consent) |
+| `routeTemplate(path)` | A path without query or hash, with id-like segments (ids, emails, tokens) collapsed to `:id` |
 | `setUser(id)` | **Opaque id only** — never an email |
 | `setContext(ctx)` | Attached to subsequent events |
 | `flush()` | Force-send the queue (also runs on page hide/unload) |
@@ -399,6 +464,8 @@ into one sample a minute with an exact count (1.9.0).
 Full URLs with query strings, the raw User-Agent header, cookies,
 localStorage, DOM text, form values, request headers/bodies, console history,
 IP addresses, and CSP policy text. Routes are `location.pathname` only.
+Behaviour steps carry route templates, a control key and ranges only: no
+text, values, query strings, hashes, ids, identity or user agent.
 Browser and OS are a family plus major version. Filenames and script URLs are
 query-stripped. For CSP blocks, the directive, blocked resource origin, script
 path, and a short policy hash are retained. Of response headers, only

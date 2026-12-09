@@ -65,7 +65,7 @@ test("a client key is still accepted after a refused init", async () => {
 		endpoint: "https://collector.example.test/v1/browser",
 		clientKey: "autter_rtc_public",
 		service: "web",
-		sessionTracking: false,
+		sessionTracking: false, captureBehavior: false,
 		captureTimings: false,
 		captureErrors: false,
 	});

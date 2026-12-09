@@ -27,7 +27,7 @@ test("beforeSend failures preserve application requests and later delivery", asy
 	initAutterBrowser({
 		endpoint: "/api/autter-runtime",
 		service: "web",
-		sessionTracking: false,
+		sessionTracking: false, captureBehavior: false,
 		captureActions: false,
 		captureTimings: false,
 		beforeSend(event) {

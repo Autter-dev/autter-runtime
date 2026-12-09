@@ -51,7 +51,7 @@ Object.defineProperty(globalThis, "navigator", { configurable: true, value: {
 console.warn = (...args) => consoleCalls.push(["warn", ...args]);
 console.error = (...args) => consoleCalls.push(["error", ...args]);
 
-initAutterBrowser({ endpoint: "https://collector.example.test/v1/browser", service: "web", sessionTracking: false, captureTimings: false });
+initAutterBrowser({ endpoint: "https://collector.example.test/v1/browser", service: "web", sessionTracking: false, captureBehavior: false, captureTimings: false });
 enableBreadcrumbs();
 
 async function lastEvents() {

@@ -21,7 +21,7 @@ globalThis.location = { href: "https://app.example.test/", pathname: "/", origin
 Object.defineProperty(globalThis, "navigator", { configurable: true, value: {
 	sendBeacon(_url, body) { sent.push(body); return true; },
 } });
-initAutterBrowser({ endpoint: "/api/autter-runtime", service: "web", sessionTracking: false, captureTimings: false });
+initAutterBrowser({ endpoint: "/api/autter-runtime", service: "web", sessionTracking: false, captureBehavior: false, captureTimings: false });
 
 async function drain() {
 	flush();

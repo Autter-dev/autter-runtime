@@ -198,7 +198,9 @@ still wins. `autter.interaction.blocked: true` marks a signal the SDK suspects
 is noise (offline, a blocked script).
 
 A goal is a `track_event` named `goal:<name>`; it is counted on the route
-`event:goal:<name>` like any other event.
+`event:goal:<name>` like any other event. From ingester 1.22.0 goals from a
+test browser (WebDriver, Autter's walk or synthetic checks) are not counted;
+see [synthetic sessions](ARCHITECTURE.md#browser-payload-v1).
 
 ## Rollout order
 

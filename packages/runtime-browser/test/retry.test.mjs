@@ -29,7 +29,7 @@ initAutterBrowser({
 	endpoint: "https://collector.example.test/v1/browser",
 	clientKey: "autter_rtc_test",
 	service: "web",
-	sessionTracking: false,
+	sessionTracking: false, captureBehavior: false,
 	captureTimings: false,
 	captureErrors: false,
 });

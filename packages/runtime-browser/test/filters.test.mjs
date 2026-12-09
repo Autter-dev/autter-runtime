@@ -74,7 +74,7 @@ test("withFilters installs them as beforeSend, ahead of your own hook, end to en
 	const options = withFilters({
 		endpoint: "/api/autter-runtime",
 		service: "web",
-		sessionTracking: false,
+		sessionTracking: false, captureBehavior: false,
 		captureActions: false,
 		captureTimings: false,
 		captureNetworkFailures: false,

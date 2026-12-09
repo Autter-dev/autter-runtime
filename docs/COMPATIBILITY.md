@@ -158,6 +158,7 @@ SDKs you have installed and the ingester you point it at.
 | Wrapped errors grouped with their root cause (cause-v1) (`cause_fingerprint`) | 1.11.0+ | 1.9.0+ | 1.9.0+ | – | 1.4.0+ |  |  |
 | Cache-aware LLM cost (prompt-cache reads and writes) (`llm_cache_tokens`) | 1.16.0+ | 1.14.0+ | – | – | – |  | `0024-llm-cache-tokens` |
 | Silent browser failures (dead clicks, rage clicks, rejected forms) grouped by control (control-v1) (`browser-interactions`) | 1.21.0+ | – | – | 1.11.0+ | – |  |  |
+| Behaviour steps: how users move through the app (route templates, last control, time and controls as ranges) (`browser-behavior`) | 1.22.0+ | – | – | 1.12.0+ | – |  | `0025-behavior-steps` |
 <!-- compat-table:end -->
 
 Notes:
@@ -200,6 +201,16 @@ Notes:
   total; an older ingester prices all of that input at the full input rate,
   so upgrade the ingester before the SDK. An older ingester also drops the
   cache columns from the sink payload's `llmCalls`.
+- `browser-behavior` (ingester 1.22.0, migration `0025-behavior-steps`):
+  behaviour steps travel as a `track_event` named `autter:step`, so every
+  relay and ingester accepts them. An ingester before 1.22.0 counts each step
+  as a usage event on the route `event:autter:step` in `runtime_metrics_1m`
+  and stores no step; upgrade the ingester before `runtime-browser` 1.12.0.
+  The synthetic mark (WebDriver, `AutterWalk/`, `AutterSyntheticCheck/`) is on
+  the payload (`synthetic: true`, forwarded by the `runtime-node` relay from
+  1.20.0, dropped by older relays) and on each event's context
+  (`autter.synthetic`, forwarded by every relay); an ingester before 1.22.0
+  stores synthetic sessions and goals as real ones.
 - Upgrade order: ingester first (its migrations run at boot), then SDKs.
 
 ## Adding a feature

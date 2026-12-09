@@ -12,7 +12,7 @@ Object.defineProperty(globalThis, "navigator", { configurable: true, value: {
 } });
 console.error = () => {}; // quiet; init must leave it exactly this
 const original = console.error;
-initAutterBrowser({ endpoint: "/api/autter-runtime", service: "web", sessionTracking: false, captureTimings: false, captureNetworkFailures: false, captureLoggedErrors: false });
+initAutterBrowser({ endpoint: "/api/autter-runtime", service: "web", sessionTracking: false, captureBehavior: false, captureTimings: false, captureNetworkFailures: false, captureLoggedErrors: false });
 
 test("console.error is not patched and nothing is captured from it", async () => {
 	assert.equal(console.error, original, "console.error left as it was");

@@ -78,6 +78,7 @@ bookkeeping in `runtime_archive_log` and stages days in `<table>_archive_stage`.
 | `runtime_ingest_drops` | SummingMergeTree(`requests`, `records`) (0018) | `(org_id, repository_id, minute, route, reason, kind, status, key_hash)` | 30 d |
 | `runtime_sink_dead_letters` | ReplacingMergeTree(`dropped_at`) (0023) | `(org_id, repository_id, batch_id)` | 30 d |
 | `runtime_ingester_heartbeat` | ReplacingMergeTree(`checked_at`) (0023) | `(instance_id)` | 1 d |
+| `runtime_behavior_steps` | MergeTree (0025), by month | `(org_id, repository_id, toDate(ts), session_id, step_index)` | 30 d |
 
 Profile uploads are server key authenticated, limited to 1 MiB, and decoded
 from symbolized pprof into at most 1,000 stack samples. Source map uploads
@@ -895,6 +896,35 @@ Event types: `exception`, `unhandled_rejection`, `session_start`, and
 counters, not an analytics event store). Error and fatal events add
 `error_count` 1 on their page route and no `request_count` (a browser error
 is outside any server request); warnings and info messages add nothing.
+
+Behaviour steps (ingester 1.22.0, runtime-browser 1.12.0): a `track_event`
+named `autter:step` is not a usage counter. It becomes one
+`runtime_behavior_steps` row, with only these context keys read:
+
+| Key | Value |
+| --- | --- |
+| `from`, `to` | route templates; `from` is `""` on a page load's first step, `to` is `""` when the page hides or unloads |
+| `control` | the last control used on `from` (a control-v1 key such as `click:save`) or `""` |
+| `dwell` | time on `from`: `<1s`, `1-3s`, `3-10s`, `10-30s`, `30-120s`, `>120s` (`""` with `from` `""`) |
+| `actions` | controls used on `from`: `0`, `1`, `2-3`, `4-7`, `8+` |
+| `viewport` | `phone` (<600 px), `tablet` (<1024), `laptop` (<1440), `desktop` |
+| `n` | the step's index in the session (UInt32) |
+
+A step with any key out of shape, or a payload without `sessionId`, is
+dropped whole. The ingester templates both routes again (query and hash
+cut; numbers, UUIDs, 8+ hex, 6+ digits, emails, `%`/`+`/`=`/`~`, long
+mixed tokens become `:id`; 300 characters at most), so an old or modified
+SDK cannot store a raw id. Names starting `autter:` are reserved: the SDK
+refuses them from `trackEvent`.
+
+Synthetic sessions (ingester 1.22.0): a payload is synthetic when its
+envelope has `synthetic: true`, any event's context has
+`autter.synthetic: true`, or (client keys only, where the ingester sees the
+browser's own request) the User-Agent carries `AutterWalk/` or
+`AutterSyntheticCheck/`. From a synthetic payload the ingester stores no
+`session_start`, no `track_event` (goals and steps included) and no step;
+errors, outcomes, failed requests and timings are stored as usual, each
+occurrence tagged `autter.synthetic: true` in its attributes.
 
 Validation (1.8.0): the envelope (`version`, `service`, `environment`, …)
 must be valid or the payload gets a 400; each event is then validated on

@@ -54,6 +54,14 @@ export class FakeElement {
 
 export const h = (tag, attrs, ...children) => new FakeElement(tag, attrs, children);
 
+/** sessionStorage for one tab: pass the same one to the next page() for a full page load in that tab. */
+export class FakeStorage {
+	constructor() { this.map = new Map(); }
+	getItem(key) { return this.map.has(key) ? this.map.get(key) : null; }
+	setItem(key, value) { this.map.set(key, String(value)); }
+	removeItem(key) { this.map.delete(key); }
+}
+
 function target() {
 	const listeners = new Map();
 	return {
@@ -87,22 +95,31 @@ export class FakeMutationObserver {
 	}
 }
 
+let pages = 0;
+
 /**
  * Set up a page and start a fresh SDK on it. `t` is the node:test context:
  * its mock timers (setTimeout and Date) drive the 1.5 s watch and the clock.
  */
-export async function page(t, options = {}, { path = "/orders/482913/items/9f3c2a1b4d5e6f708192a3b4c5d6e7f8", online = true, observer = FakeMutationObserver, wait = 1000 } = {}) {
+export async function page(t, options = {}, { path = "/orders/482913/items/9f3c2a1b4d5e6f708192a3b4c5d6e7f8", online = true, observer = FakeMutationObserver, wait = 1000, storage = new FakeStorage(), width = 1280, userAgent = undefined, webdriver = false } = {}) {
+	// A second page in one test (a full page load): the clock starts again.
+	try { t.mock.timers.reset(); } catch { /* Not enabled yet. */ }
 	t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.parse("2026-12-01T10:00:00Z") });
 	FakeMutationObserver.all = [];
-	const beacons = [];
-	const posts = [];
+	/** Every payload sent with fetch or sendBeacon, in the order sent (a beacon's body is read later). */
+	const sent = [];
 	const doc = target();
 	const win = target();
 	const responses = [];
 	const body = h("body", {});
 	Object.assign(doc, { readyState: "complete", visibilityState: "visible", activeElement: body, body });
 	Object.assign(win, {
-		history: { pushState() {}, replaceState() {} },
+		innerWidth: width,
+		history: {
+			// The URL's path becomes location.pathname, like a browser.
+			pushState(_state, _title, url) { if (url != null) globalThis.location.pathname = String(url).split(/[?#]/)[0]; },
+			replaceState(_state, _title, url) { if (url != null) globalThis.location.pathname = String(url).split(/[?#]/)[0]; },
+		},
 		fetch: async () => {
 			const status = responses.shift() ?? 200;
 			if (status === "fail") throw new TypeError("Failed to fetch");
@@ -116,17 +133,27 @@ export async function page(t, options = {}, { path = "/orders/482913/items/9f3c2
 	globalThis.window = win;
 	globalThis.document = doc;
 	globalThis.location = { href: `https://app.example.test${path}?token=secret`, pathname: path, hostname: "app.example.test", origin: "https://app.example.test" };
+	// A fresh tab session per page unless the test passes one on (a full page load).
+	// (Node 25+ has its own sessionStorage, shared by every test in the file.)
+	try {
+		Object.defineProperty(globalThis, "sessionStorage", { configurable: true, writable: true, value: storage });
+	} catch {
+		globalThis.sessionStorage = storage;
+	}
 	Object.defineProperty(globalThis, "navigator", { configurable: true, value: {
 		onLine: online,
-		sendBeacon(_url, blob) { beacons.push(blob); return true; },
+		userAgent,
+		webdriver,
+		sendBeacon(_url, blob) { sent.push(blob); return true; },
 	} });
 	globalThis.fetch = async (_url, init) => {
-		posts.push(...JSON.parse(init.body).events);
+		sent.push(init.body);
 		return { status: 202, headers: { get: () => null } };
 	};
 	const chunk = /from "\.\/(chunk-[\w-]+\.js)"/.exec(readFileSync(new URL("../dist/index.js", import.meta.url), "utf8"))[1];
-	const sdk = await import(`../dist/${chunk}?page=${Math.random()}`);
-	sdk.initAutterBrowser({ endpoint: "/api/autter-runtime", service: "web", sessionTracking: false, captureTimings: false, ...options });
+	// A counter, not Math.random (a test may mock it): every page a fresh SDK.
+	const sdk = await import(`../dist/${chunk}?page=${++pages}`);
+	sdk.initAutterBrowser({ endpoint: "/api/autter-runtime", service: "web", sessionTracking: false, captureBehavior: false, captureTimings: false, ...options });
 	// Clicks in the first second (hydration) are not watched.
 	if (wait) t.mock.timers.tick(wait);
 	return {
@@ -143,12 +170,27 @@ export async function page(t, options = {}, { path = "/orders/482913/items/9f3c2
 		/** Queue the status of the next window.fetch responses ("fail": a network error). */
 		respond(...statuses) { responses.push(...statuses); },
 		tick(ms) { t.mock.timers.tick(ms); },
+		/** Navigate in the page (history API), as an SPA router does. */
+		go(url) { win.history.pushState({}, "", url); },
+		/** The page is hidden (tab switch, app switch) or shown again. */
+		hide() { doc.visibilityState = "hidden"; doc.fire("visibilitychange"); },
+		show() { doc.visibilityState = "visible"; doc.fire("visibilitychange"); },
+		/** The page unloads. */
+		unload() { win.fire("pagehide"); },
+		storage,
 		async events() {
+			return (await this.payloads()).flatMap((payload) => payload.events);
+		},
+		/** Every payload sent so far, in the order sent, envelope included (flushes first). */
+		async payloads() {
 			sdk.flush();
-			const out = [...posts];
-			for (const blob of beacons.splice(0)) out.push(...JSON.parse(await blob.text()).events);
-			posts.length = 0;
+			const out = [];
+			for (const item of sent.splice(0)) out.push(JSON.parse(typeof item === "string" ? item : await item.text()));
 			return out;
+		},
+		/** The behaviour steps sent so far, as their context. */
+		async steps() {
+			return (await this.events()).filter((event) => event.name === "autter:step").map((event) => event.context);
 		},
 		async outcomes() {
 			return (await this.events()).filter((event) => event.type === "outcome");

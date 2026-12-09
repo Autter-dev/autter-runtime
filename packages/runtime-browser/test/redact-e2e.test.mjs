@@ -16,7 +16,7 @@ test("messages, stacks and nested context are scrubbed before the beacon is sent
 	initAutterBrowser({
 		endpoint: "/api/autter-runtime",
 		service: "web",
-		sessionTracking: false,
+		sessionTracking: false, captureBehavior: false,
 		captureTimings: false,
 		captureNetworkFailures: false,
 		captureActions: false,

@@ -1,5 +1,34 @@
 # Changelog
 
+## [1.25.0] - 2026-12-09
+
+Packages: `runtime-browser` 1.12.0, `runtime-node` 1.20.0, `otlp-ingester` 1.22.0. The other packages are unchanged.
+
+### Behaviour steps: how users move through the app
+
+- `runtime-browser`: sends one behaviour step per route change and one when the page hides or unloads, on by default. A step is a `track_event` named `autter:step` whose context has `from` and `to` (route templates; `from` is empty on a page load's first step, `to` is empty on the step sent when the page hides), `control` (the last control used on `from`, the same key dead clicks use), `dwell` (time on `from`: `<1s`, `1-3s`, `3-10s`, `10-30s`, `30-120s` or `>120s`), `actions` (controls used on `from`: `0`, `1`, `2-3`, `4-7` or `8+`), `viewport` (`phone`, `tablet`, `laptop` or `desktop`) and `n` (the step's number in the tab's session, kept across page loads in `sessionStorage`). Time the page spends hidden does not count as dwell.
+- `runtime-browser`: a step never carries text, input values, query strings, hashes, ids, the user's identity or the user agent. `control` and `actions` need `captureActions` (the default).
+- `runtime-browser`: turn steps off with `initAutterBrowser({ ..., captureBehavior: false })`, or send them from a share of sessions with `behaviorSampleRate` (0 to 1, default 1). Sampling is decided once per tab session, so a session is either whole or absent. Steps count against the usage budget of 200 per page load, like `trackEvent`.
+- `runtime-browser`: **behaviour change.** `routeTemplate` (exported, and used for steps and for the route of dead clicks, rage clicks and rejected forms) is stricter. A query string or hash is cut, and a segment with `@`, `%`, `=`, `+` or `~`, six or more digits, more than 80 characters, or more than 19 characters mixing letters with digits or upper and lower case becomes `:id`. Before, `/users/jane@example.com` and `/t/<token>` kept those segments. A silent-failure issue on such a route gets a new `control-v1` fingerprint, so it opens once more as a new issue.
+- `runtime-browser`: `trackEvent` names starting `autter:` are reserved. Such a call is ignored, with one `console.warn`.
+- `otlp-ingester`: stores each step as a row of the new `runtime_behavior_steps` table (migration `0025-behavior-steps`, kept 30 days, partitioned by month), not as a usage counter. A step with any field out of shape, or from a payload without a session id, is dropped. The ingester templates both routes again with the stricter rules, so an older or modified SDK cannot store a raw id, email or token. The `x-autter-ingest` header adds `behavior_steps=<n>` when a request had any.
+- An ingester before 1.22.0 counts each step as a usage event on the route `event:autter:step` and stores no step: upgrade the ingester first.
+
+### Consent
+
+- `runtime-browser`: `initAutterBrowser({ ..., consent: "required" })` holds usage events (`trackEvent`, `trackGoal` and behaviour steps) and the session start in memory until your banner calls `grantConsent()`. A grant lasts for the tab's session. `revokeConsent()` drops the usage events not yet sent and collects no more on this page. A page that unloads before consent sends none of them. Errors, failed requests and timings are sent at once either way. The tracker shows no banner. The default stays `"granted"`.
+
+### Test browsers are kept out of usage
+
+- `runtime-browser`: a browser driven by WebDriver (`navigator.webdriver`), or whose user agent contains `AutterWalk/` or `AutterSyntheticCheck/`, marks its payloads `synthetic: true` and each event's context `autter.synthetic: true`.
+- `runtime-node`: the browser relay forwards `synthetic: true` (any other value is dropped, never refused), and sets it when the browser's own `User-Agent` carries one of the two Autter marks. A relay before 1.20.0 drops the payload field, but forwards the per-event context mark.
+- `otlp-ingester`: a payload is synthetic when the payload or any event's context is marked, or, for a browser sending directly with a client key, when its `User-Agent` carries an Autter mark. From a synthetic payload it stores no session, no `track_event` (goals and steps included) and no step. Errors, outcomes, failed requests and timings are stored as usual, each occurrence tagged `autter.synthetic: true`. An ingester before 1.22.0 counts synthetic sessions and goals like real ones.
+
+### Docs
+
+- The `runtime-browser` README covers behaviour steps, consent and the `autter:` prefix; Architecture lists the step fields, the new table and the synthetic rules; Compatibility has the `browser-behavior` row.
+- `runtime-browser`: the bundle grows by about 0.7 KB brotlied (`dist/index.js` about 7.95 to 8.65 KB of its 10 KB gate).
+
 ## [1.24.0] - 2026-12-03
 
 Packages: `runtime-browser` 1.11.0, `otlp-ingester` 1.21.0. The other packages are unchanged.

@@ -478,10 +478,20 @@ const defaultRelayRedactor = makeRedactor(true);
 export function sanitizeBrowserPayload(
 	raw: unknown,
 	redactor: Redactor = defaultRelayRedactor,
+	userAgent?: string | null,
 ): object | null {
-	const checked = checkBrowserPayload(raw, redactor);
+	const checked = checkBrowserPayload(raw, redactor, userAgent);
 	return "payload" in checked ? checked.payload : null;
 }
+
+/**
+ * The User-Agent marks of Autter's own browsers (the product walk and
+ * synthetic checks). A payload from one, or one the browser SDK marked
+ * (`synthetic: true`: WebDriver or these marks, runtime-browser 1.12.0+),
+ * is forwarded with `synthetic: true` so the ingester keeps its sessions,
+ * goals and behaviour steps out. Nothing else about the User-Agent is sent.
+ */
+export const SYNTHETIC_USER_AGENT = /Autter(?:Walk|SyntheticCheck)\//;
 
 /** Why a browser payload was refused: the field and what was wrong. Same
  * shape as the ingester's `issues` (a path into the payload, a message). */
@@ -507,6 +517,8 @@ function describe(value: unknown): string {
 export function checkBrowserPayload(
 	raw: unknown,
 	redactor: Redactor = defaultRelayRedactor,
+	/** The browser's own User-Agent (the relay request's header). */
+	userAgent?: string | null,
 ): { payload: object } | { issues: RelayPayloadIssue[] } {
 	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
 		return { issues: [{ path: [], message: `expected a JSON object, got ${describe(raw)}` }] };
@@ -599,6 +611,11 @@ export function checkBrowserPayload(
 		// @autter/runtime-browser version, for the ingester's compat records.
 		...(typeof p.sdk === "string" && /^\d{1,6}\.\d{1,6}\.\d{1,6}[0-9A-Za-z.+-]{0,20}$/.test(p.sdk)
 			? { sdk: p.sdk }
+			: {}),
+		// A test browser (runtime-browser 1.12.0+ mark, or the request's
+		// User-Agent): only `true` is forwarded. Older ingesters ignore it.
+		...(p.synthetic === true || SYNTHETIC_USER_AGENT.test(String(userAgent ?? "").slice(0, 1000))
+			? { synthetic: true }
 			: {}),
 		events,
 	} };
@@ -757,7 +774,7 @@ export function createBrowserRelayFetchHandler(
 				status: 400,
 			});
 		}
-		const checked = checkBrowserPayload(raw, redactor);
+		const checked = checkBrowserPayload(raw, redactor, request.headers.get("user-agent"));
 		if (!("payload" in checked)) {
 			return new Response(JSON.stringify({ error: "invalid payload", issues: checked.issues }), {
 				status: 400,
@@ -809,8 +826,8 @@ export function createBrowserRelayHandler(
 	// The option, then AUTTER_ENDPOINT, then AUTTER_RUNTIME_ENDPOINT (endpoint.ts).
 	const { endpoint } = resolveIngestEndpoint(opts.endpoint);
 
-	function handleParsed(raw: unknown, res: ServerResponse): void {
-		const checked = checkBrowserPayload(raw, redactor);
+	function handleParsed(raw: unknown, res: ServerResponse, userAgent: string | undefined): void {
+		const checked = checkBrowserPayload(raw, redactor, userAgent);
 		if (!("payload" in checked)) {
 			respond(res, 400, { error: "invalid payload", issues: checked.issues });
 			return;
@@ -845,7 +862,7 @@ export function createBrowserRelayHandler(
 					return;
 				}
 			}
-			handleParsed(raw, res);
+			handleParsed(raw, res, req.headers["user-agent"]);
 			return;
 		}
 		const chunks: Buffer[] = [];
@@ -864,7 +881,7 @@ export function createBrowserRelayHandler(
 		req.on("end", () => {
 			if (aborted) return;
 			try {
-				handleParsed(JSON.parse(Buffer.concat(chunks).toString()), res);
+				handleParsed(JSON.parse(Buffer.concat(chunks).toString()), res, req.headers["user-agent"]);
 			} catch {
 				respond(res, 400, { error: "invalid json" });
 			}

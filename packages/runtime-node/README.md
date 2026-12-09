@@ -132,6 +132,14 @@ then `https://otlp.autter.dev`), `maxBodyBytes`
 `false` when a WAF already limits the route), `trustProxy`, `redact`,
 `compatCheck`, `onError`, `waitUntil`.
 
+**Test browsers (1.20.0).** The relay forwards a payload's `synthetic: true`
+(any other value is dropped, never refused) and sets it itself when the
+browser's own `User-Agent` contains `AutterWalk/` or `AutterSyntheticCheck/`;
+the `User-Agent` itself is never forwarded. The ingester (1.22.0+) then
+counts no session, usage event, goal or behaviour step from that payload.
+Older relays drop the field but forward the per-event `autter.synthetic`
+mark that `runtime-browser` 1.12.0 also sets, so the ingester still sees it.
+
 **Serverless: pass `waitUntil`.** The relay answers 202 at once and forwards
 to the ingester afterwards (with retries). A platform that freezes or ends the
 function once the response is sent loses that forward, so hand it the

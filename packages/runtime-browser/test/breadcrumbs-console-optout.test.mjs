@@ -14,7 +14,7 @@ test("console capture is opt-out; requests and custom steps still record", async
 	const warn = () => {};
 	console.warn = warn;
 	enableBreadcrumbs({ console: false }); // before init works too
-	initAutterBrowser({ endpoint: "/api/autter-runtime", service: "web", sessionTracking: false, captureTimings: false });
+	initAutterBrowser({ endpoint: "/api/autter-runtime", service: "web", sessionTracking: false, captureBehavior: false, captureTimings: false });
 	assert.equal(console.warn, warn, "console left untouched");
 	console.warn("not recorded");
 	await window.fetch("/api/me");

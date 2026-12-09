@@ -15,7 +15,7 @@ Object.defineProperty(globalThis, "navigator", { configurable: true, value: {
 } });
 // Quiet the real console.error the hook wraps (keeps test output clean).
 console.error = () => {};
-initAutterBrowser({ endpoint: "/api/autter-runtime", service: "web", sessionTracking: false, captureTimings: false, captureNetworkFailures: false });
+initAutterBrowser({ endpoint: "/api/autter-runtime", service: "web", sessionTracking: false, captureBehavior: false, captureTimings: false, captureNetworkFailures: false });
 
 const macrotask = () => new Promise((resolve) => setTimeout(resolve, 0));
 async function drain() {

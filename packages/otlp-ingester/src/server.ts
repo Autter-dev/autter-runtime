@@ -54,6 +54,7 @@ import {
 	logRollups,
 } from "./log-promotion.js";
 import {
+	isSyntheticUserAgent,
 	normalizeBrowserPayload,
 	parseBrowserPayload,
 } from "./normalize-browser.js";
@@ -1548,12 +1549,15 @@ export function createIngesterApp(config: IngesterConfig, deps: IngesterDeps = {
 		let normalized: ReturnType<typeof normalizeBrowserPayload>;
 		let truncated: number;
 		try {
-			({ result: normalized, truncated } = countTruncations(() => normalizeBrowserPayload(payload)));
+			// A browser sending directly (client key) shows its own User-Agent;
+			// through a relay this is the relay's, which checks the browser's itself.
+			const synthetic = ctx.scope === "client" && isSyntheticUserAgent(req.headers["user-agent"]);
+			({ result: normalized, truncated } = countTruncations(() => normalizeBrowserPayload(payload, { synthetic })));
 		} catch {
 			refuse(req, res, ctx, "invalid_payload", 400, { error: "invalid payload" }, recordsInBody("/v1/browser", body, false));
 			return;
 		}
-		const { occurrences, metricPoints } = normalized;
+		const { occurrences, metricPoints, steps } = normalized;
 		const fingerprinted = await fingerprintAll(ctx, occurrences);
 		const admitted = admit(ctx, req, fingerprinted);
 		const digest = requestDigest(ctx, req.path, req.body);
@@ -1562,6 +1566,7 @@ export function createIngesterApp(config: IngesterConfig, deps: IngesterDeps = {
 				{ table: "runtime_error_occurrences", rows: admitted.kept.length, run: (token) => store.insertOccurrences(ctx, admitted.kept, token) },
 				{ table: "runtime_metrics_1m", rows: metricPoints.length, run: (token) => store.insertMetricPoints(ctx, metricPoints, token) },
 				{ table: "runtime_route_latency_input", rows: routeLatencyPoints(metricPoints).length, run: (token) => store.insertRouteLatency(ctx, metricPoints, token) },
+				{ table: "runtime_behavior_steps", rows: steps.length, run: (token) => store.insertBehaviorSteps(ctx, steps, token) },
 			]);
 		} catch (err) {
 			admitted.rollback();
@@ -1586,6 +1591,7 @@ export function createIngesterApp(config: IngesterConfig, deps: IngesterDeps = {
 			events: payload.events.length,
 			occurrences: admitted.kept.length,
 			metric_points: metricPoints.length,
+			...(steps.length ? { behavior_steps: steps.length } : {}),
 			suppressed: admitted.suppressed,
 			collapsed: admitted.collapsed,
 			truncated_values: truncated,

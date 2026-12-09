@@ -38,7 +38,7 @@ const INTERACTION_GROUP: Record<InteractionKind, "click" | "submit"> = {
 	form_rejected: "submit",
 };
 
-const CONTROL_KEY = /^[a-z0-9:>_.-]{1,160}$/;
+export const CONTROL_KEY = /^[a-z0-9:>_.-]{1,160}$/;
 const MAX_ROUTE_LENGTH = 300;
 
 export interface InteractionSignal {

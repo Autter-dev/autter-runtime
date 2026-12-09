@@ -32,6 +32,7 @@ import {
 	type SdkVersionRow,
 } from "./sdk-versions.js";
 import { ingestDropsTableDDL, type IngestDropRow } from "./ingest-drops.js";
+import { behaviorStepsTableDDL, type BehaviorStep } from "./behavior-steps.js";
 import {
 	heartbeatTableDDL,
 	stateFor,
@@ -99,6 +100,7 @@ export const DEDUP_TABLES = [
 	"runtime_logs",
 	"runtime_latency_histograms",
 	"runtime_memory_samples",
+	"runtime_behavior_steps",
 ] as const;
 
 /** Inserted blocks remembered per table for dedupe. Exporters retry within
@@ -213,6 +215,7 @@ export class ClickHouseStore {
 			ingestDropsTableDDL(db),
 			heartbeatTableDDL(db),
 			sinkDeadLettersTableDDL(db),
+			behaviorStepsTableDDL(db),
 			`CREATE TABLE IF NOT EXISTS ${db}.runtime_error_occurrences (
 				org_id             String,
 				repository_id      String,
@@ -997,6 +1000,32 @@ export class ClickHouseStore {
 				error_count: Math.max(0, Math.round(p.errorCount)),
 				duration_sum_ms: p.durationSumMs,
 				session_count: Math.max(0, Math.round(p.sessionCount)),
+			})),
+		}, dedupToken);
+	}
+
+	/** Behaviour steps (behavior-steps.ts), one row each. */
+	async insertBehaviorSteps(ctx: IngestContext, steps: BehaviorStep[], dedupToken?: string): Promise<void> {
+		if (steps.length === 0 || !this.configured) return;
+		await this.insertTracked({
+			table: this.table("runtime_behavior_steps"),
+			format: "JSONEachRow",
+			clickhouse_settings: INSERT_SETTINGS,
+			values: steps.map((s) => ({
+				org_id: ctx.orgId,
+				repository_id: ctx.repositoryId,
+				service: s.service,
+				environment: s.environment,
+				release: s.release ?? "",
+				session_id: s.sessionId,
+				ts: s.occurredAt.toISOString(),
+				step_index: s.stepIndex,
+				from_route: s.fromRoute,
+				to_route: s.toRoute,
+				control: s.control,
+				dwell: s.dwell,
+				actions: s.actions,
+				viewport: s.viewport,
 			})),
 		}, dedupToken);
 	}

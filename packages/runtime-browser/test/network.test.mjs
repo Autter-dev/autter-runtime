@@ -27,7 +27,7 @@ test("XHR 5xx and network errors are captured; 4xx is ignored", async () => {
 	Object.defineProperty(globalThis, "navigator", { configurable: true, value: {
 		sendBeacon(_url, body) { sent.push(body); return true; },
 	} });
-	initAutterBrowser({ endpoint: "https://collector.example.test/v1/browser", service: "web", sessionTracking: false, captureTimings: false });
+	initAutterBrowser({ endpoint: "https://collector.example.test/v1/browser", service: "web", sessionTracking: false, captureBehavior: false, captureTimings: false });
 
 	const serverError = new XMLHttpRequest();
 	serverError.open("GET", "/checkout?token=secret");

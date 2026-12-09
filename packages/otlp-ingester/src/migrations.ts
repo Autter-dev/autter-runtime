@@ -57,6 +57,7 @@ import {
 import { memoryTableDDL, platformEventTableDDL } from "./memory.js";
 import { ingesterInfoTableDDL, SDK_VERSION_VIA_COLUMN, sdkVersionTableDDL } from "./sdk-versions.js";
 import { ingestDropsTableDDL } from "./ingest-drops.js";
+import { behaviorStepsTableDDL } from "./behavior-steps.js";
 
 /** Migration 0013 columns — shared with the baseline DDL in clickhouse.ts. */
 export const OCCURRENCE_CODE_COLUMNS: string[] = [
@@ -338,6 +339,10 @@ export const MIGRATIONS: Migration[] = [
 			(column) => `ALTER TABLE {db}.runtime_llm_calls ADD COLUMN IF NOT EXISTS ${column}`,
 		),
 	},
+	// Behaviour steps (1.22.0, behavior-steps.ts): one row per route change
+	// or page exit from runtime-browser 1.12.0, kept 30 days. A new table, so
+	// nothing else changes; CREATE ... IF NOT EXISTS makes it idempotent.
+	{ id: "0025-behavior-steps", statements: [behaviorStepsTableDDL("{db}")] },
 ];
 
 /** The tracking table itself — created by the runner before anything else. */

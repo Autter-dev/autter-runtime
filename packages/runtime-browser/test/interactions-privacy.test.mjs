@@ -96,3 +96,31 @@ test("routeTemplate collapses id-like segments only", () => {
 	];
 	for (const [path, expected] of vectors) assert.equal(routeTemplate(path), expected, path);
 });
+
+test("routeTemplate drops the query and hash, and collapses emails, encoded text, phone numbers and tokens", () => {
+	const vectors = [
+		["/orders/12?token=secret", "/orders/:id"],
+		["/docs#section-2", "/docs"],
+		["/a?x=1#/b/c", "/a"],
+		["/users/jane.doe@example.test/settings", "/users/:id/settings"],
+		["/users/jane.doe%40example.test", "/users/:id"],
+		["/search/red%20shoes", "/search/:id"],
+		["/u/%E5%B1%B1%E7%94%B0", "/u/:id"],
+		["/call/+15550100", "/call/:id"],
+		["/call/555-0100-2234", "/call/:id"],
+		["/order-123456/edit", "/:id/edit"],
+		["/t/eyJhbGciOiJIUzI1NiJ9", "/t/:id"],
+		["/t/YWxhZGRpbjpvcGVuc2VzYW1l==", "/t/:id"],
+		["/t/abc+def", "/t/:id"],
+		["/~jane/files", "/:id/files"],
+		["/invite/QwErTyUiOpAsDfGhJkLzX", "/invite/:id"],
+		["/p/" + "a".repeat(81), "/p/:id"],
+		// Still kept: ordinary words, slugs and short codes.
+		["/products/the-quick-brown-fox-jumps-over", "/products/the-quick-brown-fox-jumps-over"],
+		["/settings/billing", "/settings/billing"],
+		["/blog/2026-review", "/blog/2026-review"],
+		["/v1.2/docs", "/v1.2/docs"],
+		["/SignUp", "/SignUp"],
+	];
+	for (const [path, expected] of vectors) assert.equal(routeTemplate(path), expected, path);
+});

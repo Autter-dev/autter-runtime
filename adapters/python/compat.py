@@ -364,6 +364,17 @@ MANIFEST: dict[str, Any] = json.loads(
             "sdks": {
                 "@autter/runtime-browser": "1.11.0"
             }
+        },
+        {
+            "id": "browser-behavior",
+            "title": "Behaviour steps: how users move through the app (route templates, last control, time and controls as ranges)",
+            "ingester": "1.22.0",
+            "migrations": [
+                "0025-behavior-steps"
+            ],
+            "sdks": {
+                "@autter/runtime-browser": "1.12.0"
+            }
         }
     ]
 }

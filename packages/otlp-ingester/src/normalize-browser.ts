@@ -7,6 +7,7 @@ import { interactionSignalOf } from "./fingerprint-control.js";
 import { scrubText } from "./redact.js";
 import { breadcrumbsField } from "./breadcrumbs.js";
 import { browserDebugIds } from "./source-maps.js";
+import { BEHAVIOR_STEP_EVENT, behaviorStepOf, type BehaviorStep } from "./behavior-steps.js";
 import {
 	asSeverity,
 	type RuntimeMetricPoint,
@@ -87,6 +88,12 @@ const browserEnvelope = {
 	release: z.string().max(200).optional(),
 	/** @autter/runtime-browser version (1.4+); recorded for compatibility checks. */
 	sdk: z.string().regex(/^\d{1,6}\.\d{1,6}\.\d{1,6}[0-9A-Za-z.+-]{0,20}$/).optional().catch(undefined),
+	/**
+	 * runtime-browser 1.12.0+ (and runtime-node relay 1.20.0+): a test
+	 * browser (WebDriver, Autter's walk or synthetic checks). Anything but a
+	 * boolean is ignored, never a refusal.
+	 */
+	synthetic: z.boolean().optional().catch(undefined),
 };
 
 /** A whole payload, every event valid: what normalizeBrowserPayload takes. */
@@ -189,13 +196,44 @@ const TYPE_TO_SEVERITY: Record<string, RuntimeSeverity> = {
 export interface NormalizedBrowser {
 	occurrences: RuntimeOccurrenceInput[];
 	metricPoints: RuntimeMetricPoint[];
+	/** Behaviour steps (behavior-steps.ts), never from a synthetic payload. */
+	steps: BehaviorStep[];
+}
+
+/**
+ * The User-Agent marks of Autter's own browsers (the product walk and the
+ * synthetic checks). The ingester sees a browser's own User-Agent only when
+ * it sends directly (a client key); through a relay it sees the relay's, and
+ * the relay (runtime-node 1.20.0+) checks the browser's instead.
+ */
+export const SYNTHETIC_USER_AGENT = /Autter(?:Walk|SyntheticCheck)\//;
+
+/** True for a request whose User-Agent carries an Autter walk or synthetic-check mark. */
+export function isSyntheticUserAgent(userAgent: string | null | undefined): boolean {
+	return SYNTHETIC_USER_AGENT.test(String(userAgent ?? "").slice(0, 1000));
+}
+
+/**
+ * A synthetic payload: marked on the envelope (SDK 1.12.0+ through a relay
+ * 1.20.0+ or directly), on any event's context (`autter.synthetic: true`,
+ * which an older relay forwards though it drops the envelope field), or by
+ * the caller (a direct request's User-Agent). Its sessions, usage events,
+ * goals and behaviour steps are not stored; everything else is, tagged
+ * `autter.synthetic: true`.
+ */
+export function isSyntheticPayload(payload: BrowserPayload, options: { synthetic?: boolean } = {}): boolean {
+	return payload.synthetic === true || options.synthetic === true ||
+		payload.events.some((event) => event.context?.["autter.synthetic"] === true);
 }
 
 export function normalizeBrowserPayload(
 	payload: BrowserPayload,
+	options: { synthetic?: boolean } = {},
 ): NormalizedBrowser {
 	const occurrences: RuntimeOccurrenceInput[] = [];
 	const rollups = new Map<string, RuntimeMetricPoint>();
+	const steps: BehaviorStep[] = [];
+	const synthetic = isSyntheticPayload(payload, options);
 
 	function bumpRollup(
 		route: string,
@@ -230,8 +268,20 @@ export function normalizeBrowserPayload(
 	for (const event of payload.events) {
 		const occurredAt = new Date(event.timestamp);
 
+		// A test browser's sessions and usage (goals and steps included) are
+		// kept out of every count and table.
+		if (synthetic && (event.type === "session_start" || event.type === "track_event")) continue;
+
 		if (event.type === "session_start") {
 			bumpRollup("", occurredAt, { sessionCount: 1 });
+			continue;
+		}
+
+		// A behaviour step is a runtime_behavior_steps row, never a usage
+		// counter; a malformed one is dropped whole.
+		if (event.type === "track_event" && event.name === BEHAVIOR_STEP_EVENT) {
+			const step = behaviorStepOf(event, payload);
+			if (step) steps.push(step);
 			continue;
 		}
 
@@ -306,6 +356,7 @@ export function normalizeBrowserPayload(
 							"autter.log.message": context?.["autter.log.message"],
 						}
 					: {}),
+				...(synthetic ? { "autter.synthetic": true } : {}),
 			},
 			occurredAt,
 			...liftErrorFields(event.context),
@@ -315,5 +366,5 @@ export function normalizeBrowserPayload(
 		});
 	}
 
-	return { occurrences, metricPoints: [...rollups.values()] };
+	return { occurrences, metricPoints: [...rollups.values()], steps };
 }

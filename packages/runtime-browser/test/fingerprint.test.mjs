@@ -13,7 +13,7 @@ Object.defineProperty(globalThis, "navigator", {
 initAutterBrowser({
 	endpoint: "/api/autter-runtime",
 	service: "web",
-	sessionTracking: false,
+	sessionTracking: false, captureBehavior: false,
 	captureActions: false,
 	captureTimings: false,
 	captureNetworkFailures: false,

@@ -75,7 +75,7 @@ Object.defineProperty(globalThis, "navigator", { configurable: true, value: {
 		return true;
 	},
 } });
-initAutterBrowser({ endpoint: "/api/autter-runtime", service: "web", sessionTracking: false, captureTimings: false });
+initAutterBrowser({ endpoint: "/api/autter-runtime", service: "web", sessionTracking: false, captureBehavior: false, captureTimings: false });
 enableTracePropagation({ tracePropagationTargets: ["https://api.example.test/", /^https:\/\/[a-z]+\.internal\.example\.test\//] });
 
 /** The traceparent the last fetch was sent with (null when none). */

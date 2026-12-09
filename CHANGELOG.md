@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.25.1] - 2026-12-10
+
+Packages: `runtime-next` 1.13.0. The other packages are unchanged.
+
+- `runtime-next`: `@autter/runtime-next/client` now exports `grantConsent()` and `revokeConsent()`, so a Next.js app no longer imports them from `@autter/runtime-browser`. They are the same functions the browser package exports. `captureBehavior`, `behaviorSampleRate` and `consent` already passed through `initAutterBrowser` and are now typed on `AutterNextBrowserOptions` from `runtime-browser` 1.12.0. `runtime-next` now requires `runtime-browser` 1.12.0 or later.
+- Docs: the `runtime-next` README has a Consent section with a cookie banner example, and the Compatibility row for `browser-behavior` lists `runtime-next` 1.13.0. Run `node scripts/compat-table.mjs --write` to confirm the table matches the manifest.
+
 ## [1.25.0] - 2026-12-09
 
 Packages: `runtime-browser` 1.12.0, `runtime-node` 1.20.0, `otlp-ingester` 1.22.0. The other packages are unchanged.

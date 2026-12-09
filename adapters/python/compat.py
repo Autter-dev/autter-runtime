@@ -373,7 +373,8 @@ MANIFEST: dict[str, Any] = json.loads(
                 "0025-behavior-steps"
             ],
             "sdks": {
-                "@autter/runtime-browser": "1.12.0"
+                "@autter/runtime-browser": "1.12.0",
+                "@autter/runtime-next": "1.13.0"
             }
         }
     ]

@@ -209,7 +209,7 @@ initAutterBrowser({
   ("Trace propagation").
 
 Also re-exported for convenience: `captureException`, `captureMessage`,
-`trackEvent`, `setUser`, `setContext`, `flush` (from
+`trackEvent`, `grantConsent`, `revokeConsent`, `setUser`, `setContext`, `flush` (from
 `@autter/runtime-next/client`) and `captureServerException`,
 `captureServerMessage`, `withProcessSpan`, `withLlmCall`, `trackLlmCall`,
 `instrumentLlmClient`, `emitLlmSelftestTrace` (from the root /
@@ -222,6 +222,33 @@ calls with `experimental_telemetry: { isEnabled: true }` (and anything
 wrapped in `withLlmCall` or an `instrumentLlmClient` client) are recorded at
 100% — every call, with model, tokens, latency, and cost. See the
 [`@autter/runtime-node` README](../runtime-node) for the API.
+
+## Consent (1.13.0+)
+
+`captureBehavior`, `behaviorSampleRate` and `consent` are options of
+`initAutterBrowser` from `@autter/runtime-next/client`, as in
+`@autter/runtime-browser` (1.12.0+). With `consent: "required"`, usage events
+(`trackEvent`, `trackGoal`, behaviour steps) and the session start are held
+until your banner calls `grantConsent()`. `revokeConsent()` drops those not
+yet sent and collects no more on this page. Errors are sent either way.
+
+```tsx
+// components/cookie-banner.tsx
+"use client";
+import { grantConsent, revokeConsent } from "@autter/runtime-next/client";
+
+export function CookieBanner() {
+  return (
+    <div role="dialog" aria-label="Cookies">
+      <button onClick={() => grantConsent()}>Accept</button>
+      <button onClick={() => revokeConsent()}>Decline</button>
+    </div>
+  );
+}
+```
+
+Start the tracker with `consent: "required"` in the component that calls
+`initAutterBrowser`; the banner needs no other setup.
 
 ## Importing the root from shared modules
 

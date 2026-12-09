@@ -110,6 +110,8 @@ export {
 	captureOutcome,
 	captureMessage,
 	trackEvent,
+	grantConsent,
+	revokeConsent,
 	setUser,
 	setContext,
 	flush,

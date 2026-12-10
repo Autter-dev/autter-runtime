@@ -269,3 +269,14 @@ test("edge root: RuntimeError is @autter/runtime-edge's, the class @autter/runti
 	assert.equal(edge.defineRuntimeErrors, edgeSdk.defineRuntimeErrors);
 	assert.equal(edge.toClientError, edgeSdk.toClientError);
 });
+
+test("only the client entry carries the consent functions; the server and edge builds stay free of browser code", async () => {
+	const { readFileSync } = await import("node:fs");
+	for (const name of ["grantConsent", "revokeConsent"]) {
+		for (const file of ["index.js", "index.edge.js", "index.browser.js", "server.js", "edge.js"]) {
+			assert.equal(name in (await import(`../dist/${file}`)), false, `dist/${file} must not export ${name}`);
+			const text = readFileSync(join(PACKAGE, "dist", file), "utf8");
+			assert.doesNotMatch(text, /@autter\/runtime-browser/, `dist/${file} must not import the browser SDK`);
+		}
+	}
+});

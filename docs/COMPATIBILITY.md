@@ -158,7 +158,7 @@ SDKs you have installed and the ingester you point it at.
 | Wrapped errors grouped with their root cause (cause-v1) (`cause_fingerprint`) | 1.11.0+ | 1.9.0+ | 1.9.0+ | – | 1.4.0+ |  |  |
 | Cache-aware LLM cost (prompt-cache reads and writes) (`llm_cache_tokens`) | 1.16.0+ | 1.14.0+ | – | – | – |  | `0024-llm-cache-tokens` |
 | Silent browser failures (dead clicks, rage clicks, rejected forms) grouped by control (control-v1) (`browser-interactions`) | 1.21.0+ | – | – | 1.11.0+ | – |  |  |
-| Behaviour steps: how users move through the app (route templates, last control, time and controls as ranges) (`browser-behavior`) | 1.22.0+ | – | – | 1.12.0+ | – |  | `0025-behavior-steps` |
+| Behaviour steps: how users move through the app (route templates, last control, time and controls as ranges) (`browser-behavior`) | 1.22.0+ | – | 1.13.0+ | 1.12.0+ | – |  | `0025-behavior-steps` |
 <!-- compat-table:end -->
 
 Notes:

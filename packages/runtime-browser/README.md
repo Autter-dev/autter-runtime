@@ -198,7 +198,8 @@ lasts for the tab's session (`sessionStorage`). `revokeConsent()` drops the
 usage events not yet sent and collects no more on this page. A page that
 unloads before consent sends none of them. Errors, failed requests and
 timings are sent at once either way. The tracker shows no banner of its
-own.
+own. In a Next.js app, import `grantConsent` and `revokeConsent` from
+`@autter/runtime-next/client` (1.13.0+), not from this package.
 
 ```ts
 import { initAutterBrowser, grantConsent, revokeConsent } from "@autter/runtime-browser";

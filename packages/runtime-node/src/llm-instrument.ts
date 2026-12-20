@@ -159,12 +159,15 @@ function streamFinisher(span: Span, model: string, seen: RawUsage) {
  * `response.completed`, Anthropic's message_start/message_delta events,
  * Google's per-chunk usageMetadata, Bedrock's ConverseStream `metadata`.
  *
- * The stream itself is instrumented, not proxied. The openai and
- * @anthropic-ai/sdk streams read their own `iterator` field from
- * `[Symbol.asyncIterator]`, `tee()` and `toReadableStream()`, and use private
- * fields that only work with the stream as `this`, so wrapping that one
- * source covers every way of reading it and every branch of a tee. Other
- * async iterables are wrapped at `[Symbol.asyncIterator]`.
+ * The stream itself is instrumented, not proxied: the openai and
+ * @anthropic-ai/sdk streams use private fields that only work with the stream
+ * as `this`. Both entry points are wrapped: `[Symbol.asyncIterator]`, which
+ * `for await`, `tee()` and `toReadableStream()` call in current SDKs (openai
+ * 7.x installs its own on chat streams and reads the response body directly,
+ * without `iterator`), and the SDKs' `iterator` field, which older openai
+ * `tee()` calls directly. When one entry calls the other, the iterator that
+ * is read first claims the stream and the other passes through, so each
+ * chunk is counted once and the span ends once.
  */
 function wrapStream<T extends object>(
 	stream: T,
@@ -174,20 +177,27 @@ function wrapStream<T extends object>(
 ): T {
 	const seen: RawUsage = {};
 	const finish = streamFinisher(span, model, seen);
-	const entry =
-		typeof (stream as { iterator?: unknown }).iterator === "function"
-			? "iterator"
-			: Symbol.asyncIterator;
-	const open = (stream as Record<PropertyKey, () => AsyncIterator<unknown>>)[entry];
-	try {
-		Object.defineProperty(stream, entry, {
-			value: () => trackIterator(open.call(stream), finish, seen, provider),
-			configurable: true,
-			writable: true,
-		});
-	} catch {
-		finish();
+	let owner: object | undefined;
+	const claim = (reader: object) => (owner ??= reader) === reader;
+	const entries: PropertyKey[] = [Symbol.asyncIterator];
+	if (typeof (stream as { iterator?: unknown }).iterator === "function") entries.push("iterator");
+	let wrapped = 0;
+	for (const entry of entries) {
+		const open = (stream as Record<PropertyKey, (...args: unknown[]) => AsyncIterator<unknown>>)[entry];
+		if (typeof open !== "function") continue;
+		try {
+			Object.defineProperty(stream, entry, {
+				value: (...args: unknown[]) =>
+					trackIterator(open.apply(stream, args), finish, seen, provider, claim),
+				configurable: true,
+				writable: true,
+			});
+			wrapped++;
+		} catch {
+			// A frozen or sealed stream: read as is.
+		}
 	}
+	if (wrapped === 0) finish();
 	return stream;
 }
 
@@ -196,9 +206,12 @@ function trackIterator(
 	finish: ReturnType<typeof streamFinisher>,
 	seen: RawUsage,
 	provider: string,
+	claim: (reader: object) => boolean,
 ): AsyncIterator<unknown> {
+	const reader = {};
 	return {
 		async next(): Promise<IteratorResult<unknown>> {
+			if (!claim(reader)) return inner.next();
 			try {
 				const step = await inner.next();
 				if (!step.done) {
@@ -213,11 +226,11 @@ function trackIterator(
 			}
 		},
 		async return(value?: unknown): Promise<IteratorResult<unknown>> {
-			finish();
+			if (claim(reader)) finish();
 			return inner.return ? inner.return(value) : { done: true, value: undefined };
 		},
 		async throw(err?: unknown): Promise<IteratorResult<unknown>> {
-			finish({ error: err });
+			if (claim(reader)) finish({ error: err });
 			if (inner.throw) return inner.throw(err);
 			throw err;
 		},

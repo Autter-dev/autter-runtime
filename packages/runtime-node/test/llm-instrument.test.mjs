@@ -428,6 +428,54 @@ test("iterating still ends the span, on a break too, and the result is the SDK's
 	assert.equal(broken.ai.calls, 1);
 });
 
+/**
+ * openai 7.x chat streams: an own `[Symbol.asyncIterator]` that reads the
+ * response body directly, never through the `iterator` field, which `tee()`
+ * and `toReadableStream()` then call.
+ */
+class MappedStream extends FakeStream {
+	constructor(iterator, controller) {
+		super(() => {
+			throw new Error("the mapped path never reads iterator");
+		}, controller);
+		this[Symbol.asyncIterator] = () => iterator();
+	}
+	openForTee() {
+		return this[Symbol.asyncIterator]();
+	}
+}
+
+for (const [read, run] of [
+	["for await", (stream) => drain(stream)],
+	["toReadableStream()", (stream) => readLines(stream.toReadableStream())],
+	["tee()", async (stream) => {
+		const [left, right] = stream.tee();
+		await Promise.all([drain(left), drain(right)]);
+	}],
+]) {
+	test(`a stream whose own async iterator skips the iterator field, read with ${read}: one span with usage`, async () => {
+		const { client } = streamingClient(MappedStream);
+		const { attrs, ai, span } = await capture(`stream-mapped-${read}`, async () => {
+			await run(await client.chat.completions.create(callBody));
+		});
+		assert.equal(span.status.code, 1);
+		assert.equal(attrs["gen_ai.usage.input_tokens"], 10000);
+		assert.equal(ai.calls, 1);
+	});
+}
+
+test("a stream read through both entry points counts each chunk once", async () => {
+	const { client } = streamingClient(FakeStream);
+	const { attrs, ai } = await capture("stream-both-entries", async () => {
+		const stream = await client.chat.completions.create(callBody);
+		assert.deepEqual(await drain(stream), STREAM_CHUNKS);
+	});
+	assert.equal(attrs["gen_ai.usage.input_tokens"], 10000);
+	assert.equal(attrs["gen_ai.usage.output_tokens"], 500);
+	assert.equal(ai.calls, 1);
+	assert.equal(ai.input_tokens, 10000);
+});
+
 test("a stream that cannot be instrumented in place still works, and its span ends", async () => {
 	const { client } = streamingClient(FakeStream, { seal: true });
 	const { span, ai } = await capture("stream-sealed", async () => {

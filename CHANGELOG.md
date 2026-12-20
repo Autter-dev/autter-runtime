@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+### Streams read with `toReadableStream()` or `tee()` are recorded
+
+- `runtime-node`: `instrumentLlmClient` ended the span of a streamed OpenAI or Anthropic call only when the stream was iterated. `new Response(stream.toReadableStream())` (the usual Next.js route handler) and `stream.tee()` read the stream without iterating it, so the span never ended and the call, its tokens and its cost were never exported. The stream is now instrumented in place at both of its entry points (`[Symbol.asyncIterator]`, and the SDKs' `iterator` field that older openai `tee()` calls), so every way of reading it, and every branch of a tee, ends the span once, on completion, error or cancel, with each chunk counted once. That includes openai 7.x chat streams, which read the response body without going through `iterator`. The result is the SDK's own stream object instead of a proxy of it.
+
+### `instrumentLlmClient` keeps the SDK's promise
+
+- `runtime-node`: `instrumentLlmClient` returned a plain `Promise` for every call, so `.withResponse()` and `.asResponse()` on an instrumented OpenAI or Anthropic client threw a `TypeError` in the app, which broke code that reads rate-limit headers or request ids. The SDK's own `APIPromise` is now returned, and the span ends when its body is parsed, whether through `await`, `.then()` or `.withResponse()`. A call read only through `.asResponse()` is not recorded, because its body is left for the caller.
+
 ## [1.25.1] - 2026-12-10
 
 Packages: `runtime-next` 1.13.0. The other packages are unchanged.
@@ -92,14 +102,6 @@ Packages: `runtime-browser` 1.10.0, `runtime-node` 1.19.0, `runtime-edge` 1.6.0,
 - CONTRIBUTING states the real browser size gate (10 KB brotlied for `dist/index.js`, per-entry limits in `packages/runtime-browser/package.json`), not 5 KB. The ingester's key-length comment says Autter keys are up to 59 characters (the limit stays 512).
 - Getting started, Requests and errors, Compatibility, Source maps and the package READMEs describe the endpoint resolution, the environment defaults and the relay's `waitUntil`.
 - `runtime-browser`: the bundle grows by about 0.8 KB brotlied (`dist/index.js` 5.4 to 6.2 KB of its 10 KB gate).
-
-### Streams read with `toReadableStream()` or `tee()` are recorded
-
-- `runtime-node`: `instrumentLlmClient` ended the span of a streamed OpenAI or Anthropic call only when the stream was iterated. `new Response(stream.toReadableStream())` (the usual Next.js route handler) and `stream.tee()` read the stream without iterating it, so the span never ended and the call, its tokens and its cost were never exported. The stream is now instrumented at its own `iterator` source, so every way of reading it, and every branch of a tee, ends the span once, on completion, error or cancel. The result is the SDK's own stream object instead of a proxy of it.
-
-### `instrumentLlmClient` keeps the SDK's promise
-
-- `runtime-node`: `instrumentLlmClient` returned a plain `Promise` for every call, so `.withResponse()` and `.asResponse()` on an instrumented OpenAI or Anthropic client threw a `TypeError` in the app, which broke code that reads rate-limit headers or request ids. The SDK's own `APIPromise` is now returned, and the span ends when its body is parsed, whether through `await`, `.then()` or `.withResponse()`. A call read only through `.asResponse()` is not recorded, because its body is left for the caller.
 
 ## [1.22.0] - 2026-11-21
 

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [1.26.0] - 2026-12-21
+
+Packages: `runtime-node` 1.21.0, `otlp-ingester` 1.22.1. The other packages are unchanged. Python adapter users: upgrade `opentelemetry-api` to 1.45.2.
+
 ### Node: OpenTelemetry 0.222 (query values on request spans)
 
 - `runtime-node` and `otlp-ingester` move to OpenTelemetry JS 0.222 (`@opentelemetry/core`, `resources`, `sdk-metrics` and `sdk-trace-base` 2.11). `@opentelemetry/instrumentation-http` before 0.222 put sensitive query parameter values on server request spans ([GHSA-3v2p-hm54-8qcq](https://github.com/advisories/GHSA-3v2p-hm54-8qcq)). `runtime-node` already cut every query value except those in `keepQueryParams` before export, so Autter users were not exposed through it; the upgrade also fixes it at the source.

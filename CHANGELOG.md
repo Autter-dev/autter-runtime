@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Ingester: protobufjs 7.6.6
+
+- `otlp-ingester` now requires `protobufjs` 7.6.6, which the ingester uses to decode OTLP protobuf sent to it. In 7.6.5, a malformed message could be read across field and message boundaries ([GHSA-85hq-9rm8-3w8q](https://github.com/advisories/GHSA-85hq-9rm8-3w8q)), and a deeply nested `Any` value could recurse without limit ([GHSA-vr58-973w-rrxh](https://github.com/advisories/GHSA-vr58-973w-rrxh)). If you run your own ingester, rebuild its image or reinstall it. `runtime-node` users get the fixed version through OpenTelemetry's gRPC exporter on their next install.
+
 ## [1.26.0] - 2026-12-21
 
 Packages: `runtime-node` 1.21.0, `otlp-ingester` 1.22.1. The other packages are unchanged. Python adapter users: upgrade `opentelemetry-api` to 1.45.2.

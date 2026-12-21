@@ -128,7 +128,7 @@ test("Node runtime: onRequestError records the error with its stack and Next's c
 	const spans = traceBodies.flatMap((body) =>
 		body.resourceSpans.flatMap((rs) => rs.scopeSpans.flatMap((ss) => ss.spans ?? [])),
 	);
-	const serverSpan = (target) => spans.find((span) => span.kind === 2 && attrs(span.attributes)["http.target"] === target);
+	const serverSpan = (target) => spans.find((span) => span.kind === 2 && attrs(span.attributes)["url.path"] === target);
 	const exceptions = (span) => (span?.events ?? []).filter((event) => event.name === "exception");
 
 	// The query never leaves the process: only its parameter names (runtime-node's query policy).

@@ -230,7 +230,7 @@ Defaults (cheap by construction):
 | `withProcessSpan` spans | 100% (same always-on tracer) |
 | LLM/GenAI call spans | 100% with model, tokens, cost, latency and status (`llmTracing`, on by default); prompt and completion content only for failed or slow calls (`llmContent`) |
 | Healthy traces | 1% head sampling (`traceSampleRate`; also for requests whose incoming `traceparent` is unsampled, such as browser fetches from `@autter/runtime-browser`) |
-| Request metrics (`http.server.duration` histogram, every request) | exported every 60 s |
+| Request metrics (`http.server.request.duration` histogram, every request) | exported every 60 s |
 | Logs | not collected |
 | PII in custom attributes | redacted before export (`redactAttributes`) |
 | Query strings in span URLs | parameter names only (`keepQueryParams`) |
@@ -528,8 +528,8 @@ upload key used for server telemetry), `not_found` (404: the endpoint),
 result can be passed to `res.json()` as it is. `initAutterLogging` takes the
 same option, and its `flush()` returns the same result.
 
-Note on usage rollups: requests are counted from the `http.server.duration`
-metric (100% accurate), under their route template: Express routes and,
+Note on usage rollups: requests are counted from the `http.server.request.duration`
+metric (`http.server.duration` in earlier versions) (100% accurate), under their route template: Express routes and,
 from 1.7.0, Next.js routes (`/blog/[slug]`, from the `next.route` Next puts
 on its own spans). The SDK marks its resource `autter.metrics_wired` and
 `autter.metrics_routes`, and each request span whose metric got a route
@@ -612,7 +612,7 @@ leaves the process with query values, whichever instrumentation made it
 (HTTP server and client spans, undici/fetch, Express, Fastify, Next.js's own
 spans):
 
-- `http.target`, `http.url`, `url.full` and `url.original` are cut at the `?`
+- `url.path`, `url.full`, `url.original`, `http.target` and `http.url` are cut at the `?`
   (and `#`): `/search?email=jane@example.com&page=2` becomes `/search`;
 - `url.query` keeps only the parameter names, `email=[redacted]&page=[redacted]`.
   It is added from the URL when the instrumentation did not set it, so you
@@ -664,8 +664,8 @@ initAutterServer({ ..., dropAttributes: ["host.name"] });
 To keep identifying attributes, list them, or pass `true` for all of them:
 
 ```ts
-initAutterServer({ ..., keepIdentifyingAttributes: ["http.user_agent"] });
-// or AUTTER_KEEP_IDENTIFYING_ATTRIBUTES=http.user_agent (true for all)
+initAutterServer({ ..., keepIdentifyingAttributes: ["user_agent.original"] });
+// or AUTTER_KEEP_IDENTIFYING_ATTRIBUTES=user_agent.original (true for all)
 ```
 
 The ingester drops the same keys on arrival, so an attribute kept here is

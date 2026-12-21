@@ -7,7 +7,7 @@ import type { Sampler, SamplingResult } from "@opentelemetry/sdk-trace-base";
  * spans inside the HTTP instrumentation's request span (Next.js).
  *
  * The HTTP instrumentation names a request's route on BOTH its server span
- * and its `http.server.duration` data point from one place: the request's
+ * and its `http.server.request.duration` data point from one place: the request's
  * RPC metadata (`rpcMetadata.route`), read when the response closes. Express
  * gets it from runtime-node's response hook, router instrumentations set it
  * themselves, but nothing sets it for Next.js: Next puts `http.route` on its

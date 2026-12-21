@@ -1,5 +1,5 @@
 // Route templates on request metrics (EI-26). The HTTP instrumentation names
-// a request's route on its span AND its http.server.duration data point from
+// a request's route on its span AND its http.server.request.duration data point from
 // the request's RPC metadata. Express gets it from the response hook; Next.js
 // gets it from the `next.route` its own spans carry at start (route-label.ts),
 // even for spans no one records. Request spans whose metric has a route are
@@ -58,14 +58,15 @@ function serverSpans(traces) {
 	return out;
 }
 
-/** http.server.duration data points: { target-less attributes, count }. */
+/** http.server.request.duration data points (the stable HTTP metric
+ * instrumentation-http has recorded since 0.221): { attributes, count }. */
 function durationPoints(metrics) {
 	const out = [];
 	for (const body of metrics)
 		for (const rm of body.resourceMetrics ?? [])
 			for (const sm of rm.scopeMetrics ?? [])
 				for (const metric of sm.metrics ?? [])
-					if (metric.name === "http.server.duration")
+					if (metric.name === "http.server.request.duration")
 						for (const point of metric.histogram?.dataPoints ?? [])
 							out.push({ resource: attrs(rm.resource?.attributes), attributes: attrs(point.attributes), count: Number(point.count) });
 	return out;
@@ -173,7 +174,7 @@ test("Next.js, Express and plain requests: routes on metrics, and the request sp
 	assert.equal(points[0]?.resource["autter.metrics_routes"], true);
 
 	const spans = serverSpans(bodies["/v1/traces"]);
-	const byTarget = (target) => spans.filter((s) => s.attributes["http.target"] === target);
+	const byTarget = (target) => spans.filter((s) => s.attributes["url.path"] === target);
 	for (const span of byTarget("/blog/hello-world")) {
 		assert.equal(span.attributes["http.route"], "/blog/[slug]");
 		assert.equal(span.attributes["autter.metric_has_route"], true);

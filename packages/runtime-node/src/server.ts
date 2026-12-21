@@ -1227,7 +1227,7 @@ export function redactWithActive(attributes?: Attributes | null): Attributes {
 /**
  * HttpInstrumentation patches `http` and `https` when they are required after
  * `sdk.start()` (require-in-the-middle). A host that loaded them first never
- * gets request spans or `http.server.duration` until some later code happens
+ * gets request spans or `http.server.request.duration` until some later code happens
  * to require them: Next.js creates its server before `instrumentation.ts`
  * runs, so a Next app was instrumented only from the first request that
  * loaded its edge sandbox or a CommonJS dependency using `http`, if ever; an
@@ -1258,7 +1258,7 @@ const METRIC_ROUTE_ATTR = "autter.metric_has_route";
  * HttpInstrumentation responseHook: copy the Express route template into
  * `rpcMetadata.route` before the instrumentation snapshots attributes at
  * response close. That is the only channel through which `http.route`
- * reaches BOTH the server span and the `http.server.duration` histogram —
+ * reaches BOTH the server span and the `http.server.request.duration` histogram —
  * metric data points never carry raw URL paths (cardinality), so without a
  * route here every per-route rollup row lands on the empty route. A router
  * instrumentation supplied via `options.instrumentations` (e.g.
@@ -1511,6 +1511,13 @@ export function initAutterServer(options: AutterServerOptions): AutterServer {
 			} } },
 		],
 		instrumentations: [
+			// Since 0.221 this records only the stable HTTP names
+			// (`http.request.method`, `url.path`, `url.query`,
+			// `http.response.status_code`, `http.server.request.duration`);
+			// every reader here and in the ingester also accepts the old ones.
+			// Its own `redactedQueryParamsServer` default (signature-style
+			// parameters) stays on as a first pass; url-query.ts then cuts
+			// every `url.query` value not in keepQueryParams.
 			new HttpInstrumentation({ responseHook: captureRequestRoute }),
 			...((options.instrumentations ?? []) as never[]),
 		],

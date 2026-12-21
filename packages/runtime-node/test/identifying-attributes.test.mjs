@@ -182,23 +182,24 @@ test("the drop applies with redactAttributes: false", async () => {
 test("keepIdentifyingAttributes: true keeps them all", async () => {
 	const exported = await run("identifying-keep-all", { keepIdentifyingAttributes: true });
 	// What OpenTelemetry really emits here, now let through.
-	for (const key of ["net.peer.ip", "net.peer.port", "net.host.ip", "http.client_ip", "http.user_agent", "client.address",
-		"user_agent.original", "network.peer.address"])
+	// The HTTP server span uses the stable names (instrumentation-http 0.221+);
+	// net.peer.ip comes from the manual span's event.
+	for (const key of ["net.peer.ip", "client.address", "network.peer.address", "network.peer.port", "user_agent.original"])
 		assert.ok(present(exported, key), `${key} kept`);
 	for (const key of ["host.id", "process.command_args", "process.executable.path", "process.owner"])
 		assert.ok(exported.spanResources.some((resource) => key in resource), `${key} kept on the resource`);
 	assert.ok(exported.metricResources.some((resource) => "host.id" in resource), "host.id kept on the metrics resource");
 	const server = exported.spans.find((span) => span.kind === 2);
-	assert.equal(server.attributes["http.user_agent"], "Mozilla/5.0 (Macintosh) identifying-test");
-	assert.equal(server.attributes["http.client_ip"], "203.0.113.9");
+	assert.equal(server.attributes["user_agent.original"], "Mozilla/5.0 (Macintosh) identifying-test");
+	assert.equal(server.attributes["client.address"], "203.0.113.9");
 	assertKeptIdentity(exported);
 });
 
 test("keepIdentifyingAttributes: [keys] keeps those keys only", async () => {
-	const exported = await run("identifying-keep-some", { keepIdentifyingAttributes: ["http.user_agent", "host.id"] });
-	assert.ok(present(exported, "http.user_agent"), "http.user_agent kept");
+	const exported = await run("identifying-keep-some", { keepIdentifyingAttributes: ["user_agent.original", "host.id"] });
+	assert.ok(present(exported, "user_agent.original"), "user_agent.original kept");
 	assert.ok(exported.spanResources.some((resource) => "host.id" in resource), "host.id kept");
-	for (const key of DROP.filter((key) => key !== "http.user_agent" && key !== "host.id"))
+	for (const key of DROP.filter((key) => key !== "user_agent.original" && key !== "host.id"))
 		assert.ok(!present(exported, key), `${key} was exported`);
 	assertKeptIdentity(exported);
 });
@@ -211,7 +212,7 @@ test("AUTTER_KEEP_IDENTIFYING_ATTRIBUTES: a comma-separated list, or true", asyn
 		assert.ok(!present(some, key), `${key} was exported`);
 
 	const all = await run("identifying-env-all", {}, { AUTTER_KEEP_IDENTIFYING_ATTRIBUTES: "true" });
-	assert.ok(present(all, "http.user_agent") && present(all, "host.id"), "everything kept");
+	assert.ok(present(all, "user_agent.original") && present(all, "host.id"), "everything kept");
 
 	// The option wins over the environment.
 	const option = await run("identifying-env-overridden", { keepIdentifyingAttributes: false }, { AUTTER_KEEP_IDENTIFYING_ATTRIBUTES: "true" });

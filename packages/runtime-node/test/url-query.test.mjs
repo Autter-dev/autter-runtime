@@ -162,7 +162,7 @@ test("query values never leave the process, whichever instrumentation made the s
 		}
 	}
 	const queries = exported.map((span) => span.attributes["url.query"]).filter(Boolean);
-	// Express server span (from http.target) and its client span (from http.url).
+	// Express server span and its client span (both carry url.query).
 	assert.ok(queries.includes("email=[redacted]&page=2&code=[redacted]&token=[redacted]"), JSON.stringify(queries));
 	// Fastify: the fragment never reaches the server; the client span drops it too.
 	assert.ok(queries.includes("session=[redacted]&sort=[redacted]&page=3"), JSON.stringify(queries));
@@ -171,11 +171,10 @@ test("query values never leave the process, whichever instrumentation made the s
 	assert.ok(queries.includes("draft=[redacted]"), JSON.stringify(queries));
 	assert.ok(queries.includes("[redacted]"), JSON.stringify(queries));
 
-	const server = exported.find((span) => span.kind === 2 && span.attributes["http.target"] === "/search");
+	const server = exported.find((span) => span.kind === 2 && span.attributes["url.path"] === "/search");
 	assert.ok(server, "the Express request span is exported");
-	assert.equal(server.attributes["http.url"], `${expressUrl}/search`);
 	assert.equal(server.attributes["http.route"], "/search");
-	const users = exported.find((span) => span.kind === 2 && span.attributes["http.target"] === "/users/7");
+	const users = exported.find((span) => span.kind === 2 && span.attributes["url.path"] === "/users/7");
 	assert.equal(users.attributes["http.route"], "/users/:id?", "route templates are left alone");
 	assert.equal(users.attributes["url.query"], "ref=[redacted]");
 	const next = exported.find((span) => span.attributes["next.span_type"] === "BaseServer.handleRequest");

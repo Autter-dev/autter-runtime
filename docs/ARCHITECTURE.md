@@ -743,7 +743,8 @@ Span-level:
   does, which is when its outermost server span
   - carries `autter.metric_has_route` on a resource with both
     `autter.metrics_wired` and `autter.metrics_routes`
-    (`@autter/runtime-node` 1.7.0+: its delta `http.server.duration`
+    (`@autter/runtime-node` 1.7.0+: its delta `http.server.duration`, or
+    `http.server.request.duration` from the OpenTelemetry 0.222 upgrade on,
     counts every request, and it marks each request span whose data point
     got the route), or
   - carries `autter.tail_retained` on a resource with

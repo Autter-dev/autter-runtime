@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Node: OpenTelemetry 0.222 (query values on request spans)
+
+- `runtime-node` and `otlp-ingester` move to OpenTelemetry JS 0.222 (`@opentelemetry/core`, `resources`, `sdk-metrics` and `sdk-trace-base` 2.11). `@opentelemetry/instrumentation-http` before 0.222 put sensitive query parameter values on server request spans ([GHSA-3v2p-hm54-8qcq](https://github.com/advisories/GHSA-3v2p-hm54-8qcq)). `runtime-node` already cut every query value except those in `keepQueryParams` before export, so Autter users were not exposed through it; the upgrade also fixes it at the source.
+- From 0.221 the HTTP instrumentation records only the current OpenTelemetry names: `http.request.method`, `url.path`, `url.query`, `http.response.status_code`, `client.address`, `user_agent.original`, `network.peer.address` and the `http.server.request.duration` metric (in seconds), instead of `http.method`, `http.target`, `http.status_code`, `http.client_ip`, `http.user_agent`, `net.peer.ip` and `http.server.duration` (in milliseconds). Routes, request counts, latency, tail sampling, query trimming and the identifying-attribute drop work the same with the new names.
+- Data you have already sent keeps working: the ingester and the Autter dashboard read both the old and the new names, so request counts, routes and status codes from older SDK versions, and from other OpenTelemetry senders still on the old names, are counted as before. If you query span attributes yourself, look for both names, or for the new ones from this version on.
+- If you list keys in `keepIdentifyingAttributes` or `AUTTER_KEEP_IDENTIFYING_ATTRIBUTES`, use the new names for request spans: `user_agent.original` instead of `http.user_agent`, `client.address` instead of `http.client_ip`, `network.peer.address` instead of `net.peer.ip`.
+
 ### Python: OpenTelemetry 1.45.2
 
 - Python adapter tests and the Celery, Django, FastAPI and Flask examples pin `opentelemetry-api` and `opentelemetry-sdk` 1.45.2 (and the matching 0.66b2 packages). 1.45.1 parses a `traceparent` header in quadratic time, so a crafted header could tie up a request's CPU ([GHSA-mf5v-w3w3-f6cg](https://github.com/advisories/GHSA-mf5v-w3w3-f6cg)). Apps that use the Python adapter should upgrade `opentelemetry-api` too: the adapter does not pin it.

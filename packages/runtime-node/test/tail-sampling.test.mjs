@@ -77,7 +77,7 @@ function bodiesOf(service) {
 
 const requestSpans = (service) =>
 	spansOf(service).filter((s) => s.kind === 2 && s.scope === "@opentelemetry/instrumentation-http");
-const byPath = (spans, path) => spans.filter((s) => s.attributes["http.target"] === path);
+const byPath = (spans, path) => spans.filter((s) => s.attributes["url.path"] === path);
 
 /**
  * Runs an Express app with the given SDK options in a child process; `body`

@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { types } from "node:util";
 import { trace } from "@opentelemetry/api";
 import {
 	BasicTracerProvider,
 	InMemorySpanExporter,
 	SimpleSpanProcessor,
 } from "@opentelemetry/sdk-trace-base";
+import { quietPeriod } from "./support/wait.mjs";
 import {
 	instrumentLlmClient,
 	trackLlmCall,
@@ -13,6 +15,7 @@ import {
 	withRuntimeOperation,
 } from "../dist/index.js";
 import { captureRuntime, expectOperation } from "../dist/testing.js";
+import { until } from "./support/wait.mjs";
 
 // No initAutterServer: autterLlmTracer() falls back to the global provider,
 // so an in-memory exporter sees every LLM span with its raw attributes.
@@ -178,6 +181,309 @@ test("OpenAI Responses stream: usage from response.completed", async () => {
 	assert.equal(attrs["gen_ai.usage.cache_creation.input_tokens"], 7000);
 	assert.equal(attrs["gen_ai.usage.reasoning.output_tokens"], 300);
 	assert.equal(attrs["gen_ai.response.model"], "gpt-5.6-terra");
+});
+
+// ------------------------------------------- SDK stream entry points ---
+
+/**
+ * Mirrors the Stream class of the openai and @anthropic-ai/sdk packages: the
+ * source is a public `iterator` field, `[Symbol.asyncIterator]` and
+ * `toReadableStream()` read it through `this`, `tee()` splits it, and a
+ * native private field is touched on cancel, so the stream only works when
+ * `this` is the stream itself and not a proxy of it.
+ */
+class FakeStream {
+	#teeBranch = false;
+	constructor(iterator, controller = new AbortController()) {
+		this.iterator = iterator;
+		this.controller = controller;
+	}
+	[Symbol.asyncIterator]() {
+		return this.iterator();
+	}
+	openForTee() {
+		return this.iterator();
+	}
+	tee() {
+		const source = this.openForTee();
+		const queues = [[], []];
+		const open = [true, true];
+		const branch = (index) => {
+			const stream = new FakeStream(() => ({
+				next() {
+					if (!open[index]) return Promise.resolve({ value: undefined, done: true });
+					if (queues[index].length === 0) {
+						const result = source.next();
+						queues[0].push(result);
+						queues[1].push(result);
+					}
+					return queues[index].shift();
+				},
+				async return() {
+					open[index] = false;
+					if (!open[0] && !open[1]) await source.return?.();
+					return { value: undefined, done: true };
+				},
+			}));
+			stream.#teeBranch = true;
+			return stream;
+		};
+		return [branch(0), branch(1)];
+	}
+	toReadableStream() {
+		let iter;
+		let cancellation;
+		const release = () => (cancellation ??= this.#release(iter));
+		return new ReadableStream({
+			start: async () => {
+				iter = this[Symbol.asyncIterator]();
+			},
+			pull: async (controller) => {
+				try {
+					const { value, done } = await iter.next();
+					if (done) return controller.close();
+					controller.enqueue(new TextEncoder().encode(`${JSON.stringify(value)}\n`));
+				} catch (err) {
+					controller.error(err);
+					void release().catch(() => undefined);
+				}
+			},
+			cancel: release,
+		});
+	}
+	async #release(iter) {
+		if (!this.#teeBranch) this.controller.abort();
+		await iter.return?.();
+	}
+}
+
+class AnthropicShapedStream extends FakeStream {
+	openForTee() {
+		return this[Symbol.asyncIterator]();
+	}
+}
+
+const STREAM_CHUNKS = [
+	{ model: "gpt-4o-2024-08-06", choices: [{ delta: { content: "hi" } }], usage: null },
+	{
+		model: "gpt-4o-2024-08-06",
+		choices: [],
+		usage: { prompt_tokens: 10000, completion_tokens: 500, total_tokens: 10500 },
+	},
+];
+
+function streamingClient(Stream, { failWith, seal } = {}) {
+	const probe = { released: false };
+	async function* source() {
+		try {
+			yield STREAM_CHUNKS[0];
+			if (failWith) throw failWith;
+			yield STREAM_CHUNKS[1];
+		} finally {
+			probe.released = true;
+		}
+	}
+	class OpenAI {
+		baseURL = "https://api.openai.com/v1";
+		chat = {
+			completions: {
+				create: async () => {
+					const stream = new Stream(source);
+					return seal ? Object.freeze(stream) : stream;
+				},
+			},
+		};
+	}
+	return { client: instrumentLlmClient(new OpenAI()), probe };
+}
+
+const callBody = { model: "gpt-4o", messages: [], stream: true, stream_options: { include_usage: true } };
+
+async function readLines(readable) {
+	const reader = readable.getReader();
+	const decoder = new TextDecoder();
+	let text = "";
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) return text.split("\n").filter(Boolean).map((line) => JSON.parse(line));
+		text += decoder.decode(value);
+	}
+}
+
+async function drain(stream) {
+	const items = [];
+	for await (const item of stream) items.push(item);
+	return items;
+}
+
+test("OpenAI stream read through toReadableStream(): one span with usage, the bytes unchanged", async () => {
+	const { client } = streamingClient(FakeStream);
+	const { attrs, ai, span } = await capture("stream-readable", async () => {
+		const stream = await client.chat.completions.create(callBody);
+		assert.deepEqual(await readLines(stream.toReadableStream()), STREAM_CHUNKS);
+	});
+	assert.equal(span.status.code, 1);
+	assert.equal(attrs["gen_ai.usage.input_tokens"], 10000);
+	assert.equal(attrs["gen_ai.usage.output_tokens"], 500);
+	assert.equal(attrs["autter.llm.streamed"], true);
+	assert.equal(ai.calls, 1);
+	assert.equal(ai.input_tokens, 10000);
+});
+
+for (const [shape, Stream] of [
+	["tee() through the iterator field", FakeStream],
+	["tee() through Symbol.asyncIterator", AnthropicShapedStream],
+]) {
+	test(`stream ${shape}: both branches read to the end give one span with usage`, async () => {
+		const { client } = streamingClient(Stream);
+		const { attrs, ai, span } = await capture(`stream-tee-${shape}`, async () => {
+			const stream = await client.chat.completions.create(callBody);
+			const [left, right] = stream.tee();
+			const [fromLeft, fromRight] = await Promise.all([drain(left), drain(right)]);
+			assert.deepEqual(fromLeft, STREAM_CHUNKS);
+			assert.deepEqual(fromRight, STREAM_CHUNKS);
+		});
+		assert.equal(span.status.code, 1);
+		assert.equal(attrs["gen_ai.usage.input_tokens"], 10000);
+		assert.equal(ai.calls, 1);
+	});
+
+	test(`stream ${shape}: the span stays open until the last branch is done`, async () => {
+		const { client, probe } = streamingClient(Stream);
+		const { attrs, ai } = await capture(`stream-tee-close-${shape}`, async () => {
+			const stream = await client.chat.completions.create(callBody);
+			const [left, right] = stream.tee();
+			const leftIterator = left[Symbol.asyncIterator]();
+			await leftIterator.next();
+			await leftIterator.return();
+			assert.equal(exporter.getFinishedSpans().length, 0);
+			assert.deepEqual(await drain(right), STREAM_CHUNKS);
+		});
+		assert.equal(attrs["gen_ai.usage.input_tokens"], 10000);
+		assert.equal(ai.calls, 1);
+		assert.equal(probe.released, true);
+	});
+}
+
+test("tee() with both branches closed ends the span once and releases the source", async () => {
+	const { client, probe } = streamingClient(FakeStream);
+	const { span, ai } = await capture("stream-tee-both-closed", async () => {
+		const stream = await client.chat.completions.create(callBody);
+		const [left, right] = stream.tee();
+		for (const branch of [left, right]) {
+			const iterator = branch[Symbol.asyncIterator]();
+			await iterator.next();
+			await iterator.return();
+		}
+	});
+	assert.equal(span.status.code, 1);
+	assert.equal(ai.calls, 1);
+	assert.equal(probe.released, true);
+});
+
+test("toReadableStream() cancelled mid-stream ends the span once with the usage seen so far", async () => {
+	const { client, probe } = streamingClient(FakeStream);
+	const { attrs, ai, span } = await capture("stream-readable-cancel", async () => {
+		const stream = await client.chat.completions.create(callBody);
+		const reader = stream.toReadableStream().getReader();
+		await reader.read();
+		await reader.cancel();
+	});
+	assert.equal(span.status.code, 1);
+	assert.equal(attrs["gen_ai.usage.input_tokens"], undefined);
+	assert.equal(attrs["autter.llm.streamed"], true);
+	assert.equal(ai.calls, 1);
+	assert.equal(probe.released, true);
+});
+
+test("toReadableStream() failing mid-stream ends the span once as an error", async () => {
+	const { client, probe } = streamingClient(FakeStream, { failWith: new Error("upstream reset") });
+	const { span, ai } = await capture("stream-readable-error", async () => {
+		const stream = await client.chat.completions.create(callBody);
+		await assert.rejects(readLines(stream.toReadableStream()), /upstream reset/);
+		await until(() => probe.released);
+	});
+	assert.equal(span.status.code, 2);
+	assert.equal(ai.calls, 1);
+});
+
+test("iterating still ends the span, on a break too, and the result is the SDK's own stream", async () => {
+	const { client } = streamingClient(FakeStream);
+	const { attrs, ai, span } = await capture("stream-iterate", async () => {
+		const stream = await client.chat.completions.create(callBody);
+		assert.ok(stream instanceof FakeStream);
+		assert.equal(types.isProxy(stream), false);
+		assert.deepEqual(await drain(stream), STREAM_CHUNKS);
+	});
+	assert.equal(span.status.code, 1);
+	assert.equal(attrs["gen_ai.usage.input_tokens"], 10000);
+	assert.equal(ai.calls, 1);
+
+	const broken = await capture("stream-break", async () => {
+		const stream = await client.chat.completions.create(callBody);
+		for await (const _ of stream) break;
+	});
+	assert.equal(broken.span.status.code, 1);
+	assert.equal(broken.attrs["gen_ai.usage.input_tokens"], undefined);
+	assert.equal(broken.ai.calls, 1);
+});
+
+/**
+ * openai 7.x chat streams: an own `[Symbol.asyncIterator]` that reads the
+ * response body directly, never through the `iterator` field, which `tee()`
+ * and `toReadableStream()` then call.
+ */
+class MappedStream extends FakeStream {
+	constructor(iterator, controller) {
+		super(() => {
+			throw new Error("the mapped path never reads iterator");
+		}, controller);
+		this[Symbol.asyncIterator] = () => iterator();
+	}
+	openForTee() {
+		return this[Symbol.asyncIterator]();
+	}
+}
+
+for (const [read, run] of [
+	["for await", (stream) => drain(stream)],
+	["toReadableStream()", (stream) => readLines(stream.toReadableStream())],
+	["tee()", async (stream) => {
+		const [left, right] = stream.tee();
+		await Promise.all([drain(left), drain(right)]);
+	}],
+]) {
+	test(`a stream whose own async iterator skips the iterator field, read with ${read}: one span with usage`, async () => {
+		const { client } = streamingClient(MappedStream);
+		const { attrs, ai, span } = await capture(`stream-mapped-${read}`, async () => {
+			await run(await client.chat.completions.create(callBody));
+		});
+		assert.equal(span.status.code, 1);
+		assert.equal(attrs["gen_ai.usage.input_tokens"], 10000);
+		assert.equal(ai.calls, 1);
+	});
+}
+
+test("a stream read through both entry points counts each chunk once", async () => {
+	const { client } = streamingClient(FakeStream);
+	const { attrs, ai } = await capture("stream-both-entries", async () => {
+		const stream = await client.chat.completions.create(callBody);
+		assert.deepEqual(await drain(stream), STREAM_CHUNKS);
+	});
+	assert.equal(attrs["gen_ai.usage.input_tokens"], 10000);
+	assert.equal(attrs["gen_ai.usage.output_tokens"], 500);
+	assert.equal(ai.calls, 1);
+	assert.equal(ai.input_tokens, 10000);
+});
+
+test("a stream that cannot be instrumented in place still works, and its span ends", async () => {
+	const { client } = streamingClient(FakeStream, { seal: true });
+	const { span, ai } = await capture("stream-sealed", async () => {
+		const stream = await client.chat.completions.create(callBody);
+		assert.deepEqual(await readLines(stream.toReadableStream()), STREAM_CHUNKS);
+	});
+	assert.equal(span.status.code, 1);
+	assert.equal(ai.calls, 1);
 });
 
 // ------------------------------------------------------------- Anthropic ---
@@ -559,6 +865,164 @@ test("send() with any other command is not traced", async () => {
 	const bedrock = instrumentLlmClient(new BedrockRuntimeClient());
 	await bedrock.send(new GetObjectCommand({ modelId: "x" }));
 	assert.equal(exporter.getFinishedSpans().length, 0);
+});
+
+// ------------------------------------------------ SDK promise methods ---
+
+/**
+ * Mirrors the APIPromise of the openai and @anthropic-ai/sdk packages: a
+ * Promise subclass that resolves to nothing by itself, parses the response
+ * body when `then`, `catch`, `finally`, `parse` or `withResponse` ask for it,
+ * keeps the unparsed `Response` for `asResponse()`, and holds private state
+ * that only works with the real instance as `this`.
+ */
+class FakeApiPromise extends Promise {
+	#client;
+	constructor(client, responsePromise, parseResponse) {
+		super((resolve) => resolve(null));
+		this.responsePromise = responsePromise;
+		this.parseResponse = parseResponse;
+		this.#client = client;
+	}
+	asResponse() {
+		return this.responsePromise.then((props) => props.response);
+	}
+	async withResponse() {
+		const [data, response] = await Promise.all([this.parse(), this.asResponse()]);
+		return { data, response, request_id: response.headers.get("x-request-id") };
+	}
+	parse() {
+		this.parsedPromise ??= this.responsePromise.then((props) => this.parseResponse(this.#client, props));
+		return this.parsedPromise;
+	}
+	then(onfulfilled, onrejected) {
+		return this.parse().then(onfulfilled, onrejected);
+	}
+	catch(onrejected) {
+		return this.parse().catch(onrejected);
+	}
+	finally(onfinally) {
+		return this.parse().finally(onfinally);
+	}
+}
+
+const COMPLETION = {
+	model: "gpt-4o-2024-08-06",
+	usage: { prompt_tokens: 10000, completion_tokens: 500, total_tokens: 10500 },
+};
+
+async function parseApiResponse(_client, { response, stream }) {
+	if (stream) return gen([{ model: COMPLETION.model, choices: [], usage: COMPLETION.usage }]);
+	const data = await response.json();
+	return Object.defineProperty(data, "_request_id", {
+		value: response.headers.get("x-request-id"),
+		enumerable: false,
+	});
+}
+
+class ApiPromiseOpenAI {
+	baseURL = "https://api.openai.com/v1";
+	chat = {
+		completions: {
+			create: (req) =>
+				new FakeApiPromise(
+					this,
+					req.failWith
+						? Promise.reject(req.failWith)
+						: Promise.resolve({
+								stream: req.stream,
+								response: new Response(JSON.stringify(COMPLETION), {
+									headers: { "x-request-id": "req_1" },
+								}),
+							}),
+					parseApiResponse,
+				),
+		},
+	};
+}
+
+const apiCall = { model: "gpt-4o", messages: [] };
+
+test("the SDK's promise comes back from an instrumented call with its own methods", async () => {
+	const openai = instrumentLlmClient(new ApiPromiseOpenAI());
+	const { attrs, ai } = await capture("api-promise-identity", async () => {
+		const call = openai.chat.completions.create(apiCall);
+		assert.ok(call instanceof FakeApiPromise);
+		assert.equal(typeof call.withResponse, "function");
+		assert.equal(typeof call.asResponse, "function");
+		const data = await call;
+		assert.equal(data._request_id, "req_1");
+	});
+	assert.equal(attrs["gen_ai.usage.input_tokens"], 10000);
+	assert.equal(ai.calls, 1);
+});
+
+test("withResponse() returns the parsed data, the response and the request id, and records the usage", async () => {
+	const openai = instrumentLlmClient(new ApiPromiseOpenAI());
+	const { attrs, ai, span } = await capture("api-promise-with-response", async () => {
+		const { data, response, request_id } = await openai.chat.completions.create(apiCall).withResponse();
+		assert.equal(data.model, COMPLETION.model);
+		assert.equal(request_id, "req_1");
+		assert.equal(response.headers.get("x-request-id"), "req_1");
+	});
+	assert.equal(span.status.code, 1);
+	assert.equal(attrs["gen_ai.usage.input_tokens"], 10000);
+	assert.equal(attrs["gen_ai.usage.output_tokens"], 500);
+	assert.equal(ai.calls, 1);
+});
+
+test("asResponse() hands over the response with its body unread", async () => {
+	const openai = instrumentLlmClient(new ApiPromiseOpenAI());
+	const response = await openai.chat.completions.create(apiCall).asResponse();
+	assert.equal(response.bodyUsed, false);
+	assert.deepEqual(await response.json(), COMPLETION);
+});
+
+test("awaiting and withResponse() on the same call share one parse and end the span once", async () => {
+	const openai = instrumentLlmClient(new ApiPromiseOpenAI());
+	const { ai } = await capture("api-promise-shared", async () => {
+		const call = openai.chat.completions.create(apiCall);
+		const awaited = await call;
+		const { data } = await call.withResponse();
+		assert.equal(data, awaited);
+		await call.then((again) => assert.equal(again, awaited));
+	});
+	assert.equal(ai.calls, 1);
+});
+
+test("a stream from withResponse() still ends the span with its usage", async () => {
+	const openai = instrumentLlmClient(new ApiPromiseOpenAI());
+	const { attrs, ai } = await capture("api-promise-stream", async () => {
+		const { data } = await openai.chat.completions.create({ ...apiCall, stream: true }).withResponse();
+		for await (const _ of data) {
+			/* consume */
+		}
+	});
+	assert.equal(attrs["gen_ai.usage.input_tokens"], 10000);
+	assert.equal(attrs["autter.llm.streamed"], true);
+	assert.equal(ai.calls, 1);
+});
+
+test("a failed call rejects withResponse() and then() alike, ends the span once as an error and leaves no unhandled rejection", async () => {
+	const openai = instrumentLlmClient(new ApiPromiseOpenAI());
+	const unhandled = [];
+	const record = (reason) => unhandled.push(reason);
+	process.on("unhandledRejection", record);
+	try {
+		const { span } = await capture("api-promise-failure", async () => {
+			await assert.rejects(
+				openai.chat.completions.create({ ...apiCall, failWith: new Error("rate limited") }).withResponse(),
+				/rate limited/,
+			);
+		});
+		assert.equal(span.status.code, 2);
+		const call = openai.chat.completions.create({ ...apiCall, failWith: new Error("overloaded") });
+		await assert.rejects(call, /overloaded/);
+		await quietPeriod();
+		assert.deepEqual(unhandled, []);
+	} finally {
+		process.off("unhandledRejection", record);
+	}
 });
 
 // ------------------------------------------------------- manual helpers ---

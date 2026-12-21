@@ -153,11 +153,21 @@ function streamFinisher(span: Span, model: string, seen: RawUsage) {
 }
 
 /**
- * Wrap a streaming result so the span ends when the stream finishes (or
- * errors), accumulating usage from the chunks that carry it: OpenAI's final
- * chunk (with `stream_options: { include_usage: true }`), OpenAI Responses'
+ * Make a streaming result end the span when the stream finishes (or errors),
+ * accumulating usage from the chunks that carry it: OpenAI's final chunk
+ * (with `stream_options: { include_usage: true }`), OpenAI Responses'
  * `response.completed`, Anthropic's message_start/message_delta events,
  * Google's per-chunk usageMetadata, Bedrock's ConverseStream `metadata`.
+ *
+ * The stream itself is instrumented, not proxied: the openai and
+ * @anthropic-ai/sdk streams use private fields that only work with the stream
+ * as `this`. Both entry points are wrapped: `[Symbol.asyncIterator]`, which
+ * `for await`, `tee()` and `toReadableStream()` call in current SDKs (openai
+ * 7.x installs its own on chat streams and reads the response body directly,
+ * without `iterator`), and the SDKs' `iterator` field, which older openai
+ * `tee()` calls directly. When one entry calls the other, the iterator that
+ * is read first claims the stream and the other passes through, so each
+ * chunk is counted once and the span ends once.
  */
 function wrapStream<T extends object>(
 	stream: T,
@@ -167,46 +177,64 @@ function wrapStream<T extends object>(
 ): T {
 	const seen: RawUsage = {};
 	const finish = streamFinisher(span, model, seen);
-	return new Proxy(stream, {
-		get(target, prop, receiver) {
-			if (prop === Symbol.asyncIterator) {
-				return () => {
-					const inner = (
-						target as unknown as AsyncIterable<unknown>
-					)[Symbol.asyncIterator]();
-					return {
-						async next(): Promise<IteratorResult<unknown>> {
-							try {
-								const step = await inner.next();
-								if (!step.done) {
-									mergeRawUsage(seen, extractRawUsage(step.value, provider));
-								} else {
-									finish();
-								}
-								return step;
-							} catch (err) {
-								finish({ error: err });
-								throw err;
-							}
-						},
-						async return(value?: unknown): Promise<IteratorResult<unknown>> {
-							finish();
-							return inner.return
-								? inner.return(value)
-								: { done: true, value: undefined };
-						},
-						async throw(err?: unknown): Promise<IteratorResult<unknown>> {
-							finish({ error: err });
-							if (inner.throw) return inner.throw(err);
-							throw err;
-						},
-					};
-				};
+	let owner: object | undefined;
+	const claim = (reader: object) => (owner ??= reader) === reader;
+	const entries: PropertyKey[] = [Symbol.asyncIterator];
+	if (typeof (stream as { iterator?: unknown }).iterator === "function") entries.push("iterator");
+	let wrapped = 0;
+	for (const entry of entries) {
+		const open = (stream as Record<PropertyKey, (...args: unknown[]) => AsyncIterator<unknown>>)[entry];
+		if (typeof open !== "function") continue;
+		try {
+			Object.defineProperty(stream, entry, {
+				value: (...args: unknown[]) =>
+					trackIterator(open.apply(stream, args), finish, seen, provider, claim),
+				configurable: true,
+				writable: true,
+			});
+			wrapped++;
+		} catch {
+			// A frozen or sealed stream: read as is.
+		}
+	}
+	if (wrapped === 0) finish();
+	return stream;
+}
+
+function trackIterator(
+	inner: AsyncIterator<unknown>,
+	finish: ReturnType<typeof streamFinisher>,
+	seen: RawUsage,
+	provider: string,
+	claim: (reader: object) => boolean,
+): AsyncIterator<unknown> {
+	const reader = {};
+	return {
+		async next(): Promise<IteratorResult<unknown>> {
+			if (!claim(reader)) return inner.next();
+			try {
+				const step = await inner.next();
+				if (!step.done) {
+					mergeRawUsage(seen, extractRawUsage(step.value, provider));
+				} else {
+					finish();
+				}
+				return step;
+			} catch (err) {
+				finish({ error: err });
+				throw err;
 			}
-			const value = Reflect.get(target, prop, receiver);
-			return typeof value === "function" ? value.bind(target) : value;
 		},
-	});
+		async return(value?: unknown): Promise<IteratorResult<unknown>> {
+			if (claim(reader)) finish();
+			return inner.return ? inner.return(value) : { done: true, value: undefined };
+		},
+		async throw(err?: unknown): Promise<IteratorResult<unknown>> {
+			if (claim(reader)) finish({ error: err });
+			if (inner.throw) return inner.throw(err);
+			throw err;
+		},
+	};
 }
 
 interface EventStreamHelper {
@@ -279,6 +307,12 @@ function followEventStream<T extends EventStreamHelper>(
 		return wrapStream(stream, span, model, provider);
 	}
 	return stream;
+}
+
+type ApiPromise = Promise<unknown> & { parse(): Promise<unknown> };
+
+function isApiPromise(value: Promise<unknown>): value is ApiPromise {
+	return typeof (value as Partial<ApiPromise>).parse === "function";
 }
 
 function isAsyncIterable(value: unknown): value is object {
@@ -357,13 +391,23 @@ export function instrumentLlmClient<T extends object>(
 			// synchronously.
 			return settle(result, span, model, bedrock);
 		}
-		return result.then(
-			(resolved) => settle(resolved, span, model, bedrock),
-			(err) => {
-				endWithError(span, err);
-				throw err;
-			},
-		);
+		const observe = (settled: Promise<unknown>) =>
+			settled.then(
+				(resolved) => settle(resolved, span, model, bedrock),
+				(err) => {
+					endWithError(span, err);
+					throw err;
+				},
+			);
+		if (!isApiPromise(result)) return observe(result);
+		// The SDKs' APIPromise parses the body only when `then`, `catch`,
+		// `finally` or `withResponse()` ask for it, all through `parse()`.
+		// Observing that call keeps the promise itself, its `withResponse()`
+		// and `asResponse()`, and leaves the body of `asResponse()` unread.
+		const parse = result.parse;
+		let observed: Promise<unknown> | undefined;
+		result.parse = () => (observed ??= observe(parse.call(result)));
+		return result;
 	}
 
 	/** The model a call is for, or undefined when it isn't a model call. */

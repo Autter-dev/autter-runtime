@@ -155,6 +155,6 @@ export class RateLimiter {
 	}
 }
 
-/** The event with the client's keyed hash, when there is a secret to make one. */
-export const withClient = (event: DecoyEvent, hash: string): DecoyEvent =>
-	hash ? { ...event, attributes: { ...event.attributes, "autter.rate_limit.client": hash.slice(0, 32) } } : event;
+/** The event with the client's keyed hash under `<prefix>.client`, when there is a secret to make one. */
+export const withClient = (event: DecoyEvent, hash: string, prefix = "autter.rate_limit"): DecoyEvent =>
+	hash ? { ...event, attributes: { ...event.attributes, [`${prefix}.client`]: hash.slice(0, 32) } } : event;

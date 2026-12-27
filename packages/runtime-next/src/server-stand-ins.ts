@@ -194,5 +194,12 @@ export function serverStandIns(build: RootBuild): ServerStandIns {
 		autterFastifyRateLimit: serverOnly("autterFastifyRateLimit"),
 		autterFetchRateLimit: serverOnly("autterFetchRateLimit"),
 		autterKoaRateLimit: serverOnly("autterKoaRateLimit"),
+		autterAccessRules: serverOnly("autterAccessRules"),
+		autterFastifyAccessRules: serverOnly("autterFastifyAccessRules"),
+		autterFetchAccessRules: serverOnly("autterFetchAccessRules"),
+		autterKoaAccessRules: serverOnly("autterKoaAccessRules"),
+		AutterInjectionError: serverOnly("AutterInjectionError") as never,
+		autterInjection: serverOnly("autterInjection"),
+		autterKoaInjection: serverOnly("autterKoaInjection"),
 	};
 }

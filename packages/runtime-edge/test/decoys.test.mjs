@@ -98,3 +98,19 @@ test("rate limits on the edge: 429 past the limit, one record, no summary, the s
 	assert.equal(record["autter.rate_limit.client"], (await events())[0]["autter.decoy.client"]);
 	assert.equal((await summaries()).length, 3);
 });
+
+test("access rules: bots, and the country Cloudflare or Vercel names", async () => {
+	const { withAutter } = await import("../dist/index.js");
+	const worker = (accessRules) => withAutter({ service: "t", environment: "test", endpoint: "https://ingest.test", accessRules }, async () => new Response("ok"));
+	const ask = async (app, headers, cf) => {
+		const request = new Request("https://app.test/", { headers });
+		if (cf) Object.defineProperty(request, "cf", { value: {} });
+		return (await app(request, {}, { waitUntil() {} })).status;
+	};
+	const app = worker({ bots: ["scanners"], blockCountries: ["KP"], respond: "block" });
+	assert.equal(await ask(app, { "user-agent": "nikto" }, true), 403);
+	assert.equal(await ask(app, { "cf-ipcountry": "KP" }, true), 403);
+	assert.equal(await ask(app, { "cf-ipcountry": "DE" }, true), 200);
+	assert.equal(await ask(worker({ blockCountries: ["KP"] }), { "cf-ipcountry": "KP" }, true), 200, "watch mode");
+	assert.equal(await ask(worker({ blockCountries: ["KP"], respond: "block" }), { "cf-ipcountry": "KP" }), 200, "a header nobody vouches for");
+});

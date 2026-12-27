@@ -25,6 +25,7 @@ import {
 } from "./logger.js";
 import { isCaptured, markCaptured } from "./captured.js";
 import { gateNodeRequest, sendDecoy } from "./decoys.js";
+import { fetchInput, nodeInput } from "./request-input.js";
 
 export { markCaptured } from "./captured.js";
 
@@ -410,6 +411,7 @@ function beginNodeRequest(
 		req,
 		res,
 	});
+	state.input = nodeInput(req);
 	(req as unknown as Record<symbol, unknown>)[REQUEST_STATE] = state;
 	try {
 		if (!res.headersSent) res.setHeader(header, requestId);
@@ -564,6 +566,7 @@ export function autterFastify(
 			req: request.raw,
 			res: reply.raw,
 		});
+		state.input = nodeInput(request.raw, request);
 		request[REQUEST_STATE] = state;
 		(request.raw as unknown as Record<symbol, unknown>)[REQUEST_STATE] = state;
 		reply.header(header, requestId);
@@ -685,6 +688,7 @@ export function withRuntimeRequest<A extends unknown[]>(
 			requestId,
 			req: request,
 		});
+		state.input = fetchInput(request);
 		const span = trace.getActiveSpan();
 		if (span?.isRecording())
 			span.setAttributes({

@@ -6,6 +6,20 @@
 
 - `otlp-ingester` now requires `protobufjs` 7.6.6, which the ingester uses to decode OTLP protobuf sent to it. In 7.6.5, a malformed message could be read across field and message boundaries ([GHSA-85hq-9rm8-3w8q](https://github.com/advisories/GHSA-85hq-9rm8-3w8q)), and a deeply nested `Any` value could recurse without limit ([GHSA-vr58-973w-rrxh](https://github.com/advisories/GHSA-vr58-973w-rrxh)). If you run your own ingester, rebuild its image or reinstall it. `runtime-node` users get the fixed version through OpenTelemetry's gRPC exporter on their next install.
 
+## [1.28.0] - 2026-12-27
+
+Packages: `runtime-node` 1.23.0, `runtime-edge` 1.8.0, `runtime-next` 1.15.0. The other packages are unchanged.
+
+### Bot and country rules
+
+- New in `runtime-node`, `runtime-edge` and `runtime-next`, off until you add it: `autterAccessRules()` (Express, Connect), `autterFastifyAccessRules`, `autterKoaAccessRules()`, `autterFetchAccessRules()` and `withAutter({ accessRules })`. They turn away kinds of bots (`ai-training`, `ai-assistants`, `search`, `seo`, `scanners`, `tools`), other user agents and countries. On Node, `fake` finds bots that say they are a search engine and are not, by asking DNS beside the request. See [docs/ACCESS-RULES.md](docs/ACCESS-RULES.md).
+- They record only (`respond: "watch"`) until you set `respond: "block"`, which answers 403. `AUTTER_ACCESS_RULES=off` or `watch` overrides the code. `/robots.txt` and certificate checks are always open, and a request whose country isn't known gets through.
+
+### Injection protection (Node)
+
+- New in `runtime-node` and `runtime-next`, off until you add it: `autterInjection()` and `autterKoaInjection()`. Before an SQL query, a shell command or a file call runs, they compare it with what the visitor sent in this request, and find input that changes what it does. Covers `pg`, `mysql`, `mysql2`, `better-sqlite3` and libraries on top of them; `postgres.js` and `node:sqlite` through `drivers`; `child_process`; and `node:fs`. See [docs/INJECTION.md](docs/INJECTION.md).
+- They record only until you set `respond: "block"`, which makes the call fail with an `AutterInjectionError` (status 403) before it runs. `AUTTER_INJECTION=off` or `watch` overrides the code. Records name the place in your code and the field, never what the visitor sent or the query.
+
 ## [1.27.0] - 2026-12-27
 
 Packages: `runtime-node` 1.22.0, `runtime-edge` 1.7.0, `runtime-next` 1.14.0. The other packages are unchanged.

@@ -64,9 +64,17 @@ import {
 	wrongKeyMessage,
 	type DecoyEvent,
 } from "@autter/runtime-core";
-import { edgeDecoys, edgeRateLimit, edgeSecret, type EdgeDecoyOptions, type EdgeRateLimitOptions } from "./decoys.js";
+import {
+	edgeAccessRules,
+	edgeDecoys,
+	edgeRateLimit,
+	edgeSecret,
+	type EdgeAccessRuleOptions,
+	type EdgeDecoyOptions,
+	type EdgeRateLimitOptions,
+} from "./decoys.js";
 
-export type { EdgeDecoyOptions, EdgeRateLimitOptions } from "./decoys.js";
+export type { EdgeAccessRuleOptions, EdgeDecoyOptions, EdgeRateLimitOptions } from "./decoys.js";
 
 export {
 	CODE_PATTERN,
@@ -119,6 +127,13 @@ export interface AutterEdgeOptions {
 	 * only, until `respond: "block"`. Default off.
 	 */
 	rateLimit?: EdgeRateLimitOptions;
+	/**
+	 * Bots and countries to turn away. Countries work by themselves on
+	 * Cloudflare Workers and Vercel; elsewhere set `countryFrom`. The "fake"
+	 * kind of bot needs DNS and only works in Node. Records only, until
+	 * `respond: "block"`. Default off.
+	 */
+	accessRules?: EdgeAccessRuleOptions;
 	/** Drop plain records below this level (summaries always kept). */
 	minLevel?: RuntimeLogLevel;
 	/** Also print records as JSON lines. Default false. */
@@ -490,6 +505,7 @@ export function withAutter<Env = unknown, Ctx = EdgeExecutionContext>(
 	let warnedNoKey = false;
 	const visitDecoys = edgeDecoys();
 	const limitRate = edgeRateLimit();
+	const checkAccess = edgeAccessRules();
 
 	// Sends every queued record to the destination captured when it was
 	// queued, in batches of up to 50 records that share one destination.
@@ -548,7 +564,10 @@ export function withAutter<Env = unknown, Ctx = EdgeExecutionContext>(
 		let response: Response | undefined;
 		let decoyed = false;
 		try {
-			const limited = await limitRate(request, opts.rateLimit, edgeSecret(opts.decoys, opts.apiKey, env), env, runtime.decoy);
+			const secret = edgeSecret(opts.decoys, opts.apiKey, env);
+			const limited =
+				(await checkAccess(request, opts.accessRules, secret, env, runtime.decoy)) ??
+				(await limitRate(request, opts.rateLimit, secret, env, runtime.decoy));
 			const visit = limited ? null : await visitDecoys(request, opts.decoys, opts.apiKey, env, runtime.decoy);
 			response = limited ?? visit?.first ?? undefined;
 			if (!response) {

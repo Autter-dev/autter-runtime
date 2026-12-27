@@ -109,6 +109,21 @@ export {
 	type AutterRateLimitOptions,
 } from "./rate-limit.js";
 export {
+	autterAccessRules,
+	autterFastifyAccessRules,
+	autterFetchAccessRules,
+	autterKoaAccessRules,
+	type AutterAccessRuleOptions,
+	type AutterFetchAccessRuleOptions,
+} from "./access-rules.js";
+export {
+	AutterInjectionError,
+	autterInjection,
+	autterKoaInjection,
+	type AutterInjectionOptions,
+	type InjectionKind,
+} from "./injection.js";
+export {
 	unhandledRejectionsMode,
 	type UnhandledRejectionsMode,
 } from "./unhandled-rejections.js";

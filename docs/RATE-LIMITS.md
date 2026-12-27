@@ -1,6 +1,6 @@
 # Rate limits
 
-> **Note:** Rate limits need a version newer than `@autter/runtime-node` 1.21.0, `@autter/runtime-edge` 1.6.1 or `@autter/runtime-next` 1.13.0.
+> **Note:** Rate limits need `@autter/runtime-node` 1.22.0, `@autter/runtime-edge` 1.7.0 or `@autter/runtime-next` 1.14.0, or later.
 
 One visitor who tries thousands of passwords, or an AI agent that asks for every path it can think of, sends far more requests than a person does. A rate limit answers `429 Too Many Requests` once a visitor passes the number you set. Everybody else is served as usual.
 

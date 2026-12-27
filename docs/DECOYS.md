@@ -1,7 +1,7 @@
 # Decoys
 
 
-> **Note:** Decoys need a version newer than `@autter/runtime-node` 1.21.0, `@autter/runtime-edge` 1.6.1 or `@autter/runtime-next` 1.13.0.
+> **Note:** Decoys need `@autter/runtime-node` 1.22.0, `@autter/runtime-edge` 1.7.0 or `@autter/runtime-next` 1.14.0, or later.
 
 Attackers and their AI agents ask every server for the same things: `/.env`, `/.git/config`, a database backup, an admin page. Autter Runtime can answer those requests with decoys. Your users never see them.
 

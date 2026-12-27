@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Ingester: protobufjs 7.6.6
+
+- `otlp-ingester` now requires `protobufjs` 7.6.6, which the ingester uses to decode OTLP protobuf sent to it. In 7.6.5, a malformed message could be read across field and message boundaries ([GHSA-85hq-9rm8-3w8q](https://github.com/advisories/GHSA-85hq-9rm8-3w8q)), and a deeply nested `Any` value could recurse without limit ([GHSA-vr58-973w-rrxh](https://github.com/advisories/GHSA-vr58-973w-rrxh)). If you run your own ingester, rebuild its image or reinstall it. `runtime-node` users get the fixed version through OpenTelemetry's gRPC exporter on their next install.
+
+## [1.27.0] - 2026-12-27
+
+Packages: `runtime-node` 1.22.0, `runtime-edge` 1.7.0, `runtime-next` 1.14.0. The other packages are unchanged.
+
 ### Decoys: catch an attacker, close the next way in, shut them out
 
 - New in `runtime-node`, `runtime-edge` and `runtime-next`, off until you add it: `autterDecoys()` (Express, Connect), `autterFastifyDecoys`, `autterKoaDecoys()`, `autterFetchDecoys()` and `withAutter({ decoys })`. They answer the files, pages and keys only an attacker asks for (`/.env`, `/.git/config`, `/backup.sql`, `/wp-login.php`), only where your app would have answered 404, and some answers carry a planted key that opens nothing. See [docs/DECOYS.md](docs/DECOYS.md).
@@ -12,10 +20,6 @@
 
 - New in `runtime-node`, `runtime-edge` and `runtime-next`, off until you add it: `autterRateLimit()` (Express, Connect), `autterFastifyRateLimit`, `autterKoaRateLimit()`, `autterFetchRateLimit()` and `withAutter({ rateLimit })`. They limit how many requests one address makes in a minute, over the whole app (`perMinute`) and on single paths (`paths`). An IPv6 /64 counts as one visitor. See [docs/RATE-LIMITS.md](docs/RATE-LIMITS.md).
 - They record only (`respond: "watch"`) until you set `respond: "block"`, which answers 429 with `Retry-After`. `AUTTER_RATE_LIMIT=off` or `watch` overrides the code. Each process counts by itself. When the visitor's own address is unknown, nobody is limited and the SDK warns once.
-
-### Ingester: protobufjs 7.6.6
-
-- `otlp-ingester` now requires `protobufjs` 7.6.6, which the ingester uses to decode OTLP protobuf sent to it. In 7.6.5, a malformed message could be read across field and message boundaries ([GHSA-85hq-9rm8-3w8q](https://github.com/advisories/GHSA-85hq-9rm8-3w8q)), and a deeply nested `Any` value could recurse without limit ([GHSA-vr58-973w-rrxh](https://github.com/advisories/GHSA-vr58-973w-rrxh)). If you run your own ingester, rebuild its image or reinstall it. `runtime-node` users get the fixed version through OpenTelemetry's gRPC exporter on their next install.
 
 ## [1.26.0] - 2026-12-21
 

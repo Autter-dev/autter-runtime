@@ -1,0 +1,171 @@
+import {
+	DECOY_SECRET_MIN_LENGTH,
+	DecoyEngine,
+	RateLimiter,
+	withClient,
+	type DecoyAnswer,
+	type DecoyEvent,
+	type DecoyOptions,
+	type DecoyPlan,
+	type DecoyRequest,
+	type DecoySigner,
+	type RateLimitOptions,
+} from "@autter/runtime-core";
+
+export interface EdgeDecoyOptions extends DecoyOptions {
+	/**
+	 * Answer decoy paths before your handler runs instead of only where it
+	 * returns 404. For code that never returns the 404 itself: Next.js
+	 * middleware, or a worker in front of a single-page app that answers every
+	 * path with index.html. List any such path you really serve in `ignore`.
+	 */
+	beforeHandler?: boolean;
+	/**
+	 * The client's address. Default: what Cloudflare Workers and Vercel set
+	 * themselves. Elsewhere pass one, or nobody is blocked: any client can send
+	 * an `X-Forwarded-For` header.
+	 */
+	clientAddress?: (request: Request) => string | null | undefined;
+}
+
+function variable(env: unknown, name: string): string | undefined {
+	try {
+		const bound = (env as Record<string, unknown> | null | undefined)?.[name];
+		if (typeof bound === "string") return bound;
+		return (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.[name];
+	} catch {
+		return undefined;
+	}
+}
+
+/** What signs planted keys and client hashes. */
+export const edgeSecret = (options: boolean | EdgeDecoyOptions | undefined, apiKey: string | undefined, env: unknown): string | undefined =>
+	(typeof options === "object" ? options.secret : undefined) ?? variable(env, "AUTTER_DECOY_SECRET") ?? apiKey;
+
+/** Headers are trusted only on the host that overwrites them. */
+function hostAddress(request: Request, env: unknown): string | undefined {
+	if ((request as { cf?: unknown }).cf) return request.headers.get("cf-connecting-ip") ?? undefined;
+	if (variable(env, "VERCEL"))
+		return request.headers.get("x-vercel-forwarded-for") ?? request.headers.get("x-real-ip") ?? undefined;
+	return undefined;
+}
+
+export interface EdgeRateLimitOptions extends RateLimitOptions {
+	/** The client's address, as for decoys. Without one nobody is limited. */
+	clientAddress?: (request: Request) => string | null | undefined;
+}
+
+const hex = (bytes: Uint8Array): string => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+const newId = (): string => hex(crypto.getRandomValues(new Uint8Array(6)));
+
+async function signAll(secret: string, texts: readonly string[]): Promise<DecoySigner> {
+	const encoder = new TextEncoder();
+	const key = await crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+	const signed = new Map<string, string>();
+	await Promise.all(
+		texts.map(async (text) => signed.set(text, hex(new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(text)))))),
+	);
+	return (text) => signed.get(text) ?? "";
+}
+
+function viewOf(request: Request, env: unknown, clientAddress?: EdgeDecoyOptions["clientAddress"]): DecoyRequest {
+	const url = new URL(request.url);
+	return {
+		method: request.method,
+		url: url.pathname + url.search,
+		header: (name) => request.headers.get(name) ?? undefined,
+		address: (clientAddress ? clientAddress(request) : hostAddress(request, env)) ?? undefined,
+	};
+}
+
+const toResponse = (request: Request, answer: DecoyAnswer): Response =>
+	new Response(request.method === "HEAD" ? null : answer.body, { status: answer.status, headers: answer.headers });
+
+export interface EdgeDecoyVisit {
+	/** The answer that replaces the handler's, or null. */
+	first: Response | null;
+	/** Whether a decoy or a block answered: such a request is no traffic of the app. */
+	answered: boolean;
+	/** What to send once the handler answered. */
+	after(response: Response): Response;
+}
+
+/**
+ * The decoys of one `withAutter`. Trails and blocks live in the isolate: a
+ * planted credential is recognised in every isolate, a block holds in the
+ * ones that saw the client give itself away. Never throws.
+ */
+export function edgeDecoys(): (
+	request: Request,
+	options: boolean | EdgeDecoyOptions | undefined,
+	apiKey: string | undefined,
+	env: unknown,
+	record: (event: DecoyEvent) => void,
+) => Promise<EdgeDecoyVisit | null> {
+	let engine: DecoyEngine | null = null;
+	return async (request, options, apiKey, env, record) => {
+		if (!options) return null;
+		try {
+			const { beforeHandler, clientAddress, ...rules }: EdgeDecoyOptions = options === true ? {} : options;
+			const secret = edgeSecret(options, apiKey, env);
+			if (!secret || secret.length < DECOY_SECRET_MIN_LENGTH) return null;
+			if (/^(?:off|0|false)$/i.test(variable(env, "AUTTER_DECOYS")?.trim() ?? "")) return null;
+			engine ??= new DecoyEngine(rules, variable(env, "AUTTER_DEFENCE"));
+			const current = engine;
+			const plan: DecoyPlan | null = current.plan(viewOf(request, env, clientAddress), newId);
+			if (!plan) return null;
+			const signed = await signAll(secret, plan.texts);
+			const more = current.credentialText(plan, signed);
+			const also = more ? await signAll(secret, [more]) : null;
+			const sign: DecoySigner = (text) => (text === more && also ? also(text) : signed(text));
+			const { events, deny } = current.begin(plan, sign);
+			events.forEach(record);
+			const visit: EdgeDecoyVisit = { first: null, answered: false, after: (response) => response };
+			const decoy = (): Response | null => {
+				const served = current.answer(plan, sign);
+				served?.events.forEach(record);
+				if (served) visit.answered = true;
+				return served ? toResponse(request, served.answer) : null;
+			};
+			if (deny) visit.answered = true;
+			visit.first = deny ? toResponse(request, deny) : beforeHandler ? decoy() : null;
+			visit.after = (response) => {
+				try {
+					return response.status === 404 && !beforeHandler ? (decoy() ?? response) : response;
+				} catch {
+					return response;
+				}
+			};
+			return visit;
+		} catch {
+			return null; // the app answers as if there were no decoys
+		}
+	};
+}
+
+/** The rate limits of one `withAutter`, counted per isolate: the answer that turns this request away, or null. Never throws. */
+export function edgeRateLimit(): (
+	request: Request,
+	options: EdgeRateLimitOptions | undefined,
+	secret: string | undefined,
+	env: unknown,
+	record: (event: DecoyEvent) => void,
+) => Promise<Response | null> {
+	let limiter: RateLimiter | null = null;
+	return async (request, options, secret, env, record) => {
+		if (!options) return null;
+		try {
+			const { clientAddress, ...rules } = options;
+			limiter ??= new RateLimiter(rules, variable(env, "AUTTER_RATE_LIMIT"));
+			const over = limiter.check(viewOf(request, env, clientAddress));
+			if (!over) return null;
+			if (over.event) {
+				const signed = secret && secret.length >= DECOY_SECRET_MIN_LENGTH ? await signAll(secret, [over.clientText]) : null;
+				record(withClient(over.event, signed?.(over.clientText) ?? ""));
+			}
+			return over.deny ? toResponse(request, over.deny) : null;
+		} catch {
+			return null; // the app answers as if there were no limits
+		}
+	};
+}

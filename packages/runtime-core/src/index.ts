@@ -188,3 +188,48 @@ export {
 	type KeyProblem,
 	type KnownKeyKind,
 } from "./key-kind.js";
+export {
+	DECOY_PATHS,
+	DECOY_VARIANT_TEXT,
+	compileDecoys,
+	credentialCandidates,
+	decoyAnswer,
+	decoyClientText,
+	isPlanted,
+	plantCredential,
+	plantedId,
+	plantedText,
+	type CredentialCandidate,
+	type DecoyAnswer,
+	type DecoyKind,
+	type DecoyMatch,
+	type PlantedCredential,
+} from "./decoys.js";
+export {
+	CLOSE_AFTER_DECOYS,
+	DEFAULT_BLOCK_MINUTES,
+	DEFAULT_MAX_CLIENTS,
+	DefenceTracker,
+	MAX_BLOCK_MINUTES,
+	MAX_MAX_CLIENTS,
+	defenceMode,
+	predictMove,
+	type AttackMove,
+	type DefenceLimits,
+	type DefenceMode,
+	type DefenceRule,
+	type DefenceStep,
+	type DefenceUpdate,
+} from "./defence.js";
+export {
+	DECOY_SECRET_MIN_LENGTH,
+	DecoyEngine,
+	isPrivateAddress,
+	type DecoyEvent,
+	type DecoyOptions,
+	type DecoyPlan,
+	type DecoyRequest,
+	type DecoySigner,
+} from "./decoy-engine.js";
+export { compileAddresses } from "./address-list.js";
+export { RateLimiter, withClient, type RateLimitOptions, type RateLimited } from "./rate-limit.js";

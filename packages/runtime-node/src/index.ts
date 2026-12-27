@@ -93,6 +93,22 @@ export {
 	type AutterErrorHandlerOptions,
 } from "./framework-errors.js";
 export {
+	autterDecoys,
+	autterFastifyDecoys,
+	autterFetchDecoys,
+	autterKoaDecoys,
+	type AutterDecoyOptions,
+	type AutterFetchDecoyOptions,
+} from "./decoys.js";
+export {
+	autterFastifyRateLimit,
+	autterFetchRateLimit,
+	autterKoaRateLimit,
+	autterRateLimit,
+	type AutterFetchRateLimitOptions,
+	type AutterRateLimitOptions,
+} from "./rate-limit.js";
+export {
 	unhandledRejectionsMode,
 	type UnhandledRejectionsMode,
 } from "./unhandled-rejections.js";

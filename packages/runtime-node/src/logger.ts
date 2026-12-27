@@ -274,6 +274,9 @@ interface EmitOptions {
 	span?: SpanContext;
 }
 
+/** Sent whatever `minLevel` is, like a request summary. */
+const KEPT_EVENTS = new Set<unknown>(["decoy", "rate_limit"]);
+
 function emit(
 	level: RuntimeLogLevel,
 	message: string,
@@ -288,6 +291,7 @@ function emit(
 	if (!summary) recordLogBreadcrumb(level, message, attributes, state);
 	if (
 		!summary &&
+		!KEPT_EVENTS.has(extra["autter.event.type"]) &&
 		LEVEL_SEVERITY[level] < LEVEL_SEVERITY[shared.config?.options?.minLevel ?? "debug"]
 	)
 		return;
@@ -445,6 +449,16 @@ export function noteOperationError(
 export function recordOperationAiUsage(usage: AiUsageInput): void {
 	const state = currentOperation();
 	if (state) state.ai = addAiUsage(state.ai, usage);
+}
+
+/** @internal A decoy or rate limit event (decoys.ts, rate-limit.ts): kept whatever `minLevel` is. */
+export function emitDecoyEvent(message: string, attributes: Record<string, unknown>): void {
+	emit("warning", message, {}, attributes);
+}
+
+/** @internal The started SDK's ingest key, or "". */
+export function loggerApiKey(): string {
+	return shared.config?.apiKey ?? "";
 }
 
 export function createRuntimeLogger(attributes: RuntimeLogContext = {}) {

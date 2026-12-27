@@ -223,7 +223,10 @@ app.use(autterKoa());                 // Koa: first (same)
 To catch people and agents looking for leaked files and keys, add
 [decoys](DECOYS.md) after your routes: `app.use(autterDecoys())`. To limit how
 many requests one visitor can make, add [rate limits](RATE-LIMITS.md) before
-them: `app.use(autterRateLimit({ perMinute: 300 }))`.
+them: `app.use(autterRateLimit({ perMinute: 300 }))`. To turn away bots and
+countries, add [access rules](ACCESS-RULES.md) in the same place. To stop SQL,
+shell and file path injections, call
+[`autterInjection()`](INJECTION.md) once when the app starts.
 
 Each records the error on the request span and lets the framework handle it
 as before. On Express the SDK already records the error behind a 5xx without

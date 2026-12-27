@@ -1,8 +1,10 @@
 import {
+	AccessRules,
 	DECOY_SECRET_MIN_LENGTH,
 	DecoyEngine,
 	RateLimiter,
 	withClient,
+	type AccessRuleOptions,
 	type DecoyAnswer,
 	type DecoyEvent,
 	type DecoyOptions,
@@ -52,6 +54,11 @@ function hostAddress(request: Request, env: unknown): string | undefined {
 
 export interface EdgeRateLimitOptions extends RateLimitOptions {
 	/** The client's address, as for decoys. Without one nobody is limited. */
+	clientAddress?: (request: Request) => string | null | undefined;
+}
+
+export interface EdgeAccessRuleOptions extends AccessRuleOptions {
+	/** The client's address, as for decoys. Only `allow` needs it. */
 	clientAddress?: (request: Request) => string | null | undefined;
 }
 
@@ -143,29 +150,48 @@ export function edgeDecoys(): (
 	};
 }
 
-/** The rate limits of one `withAutter`, counted per isolate: the answer that turns this request away, or null. Never throws. */
-export function edgeRateLimit(): (
+type EdgeGate<Options> = (
 	request: Request,
-	options: EdgeRateLimitOptions | undefined,
+	options: Options | undefined,
 	secret: string | undefined,
 	env: unknown,
 	record: (event: DecoyEvent) => void,
-) => Promise<Response | null> {
-	let limiter: RateLimiter | null = null;
+) => Promise<Response | null>;
+
+interface EdgeRules {
+	check(request: DecoyRequest): { event: DecoyEvent | null; deny: DecoyAnswer | null; clientText: string } | null;
+}
+
+/** The rules of one `withAutter`, kept per isolate: the answer that turns this request away, or null. Never throws. */
+function edgeGate<Options extends { clientAddress?: EdgeDecoyOptions["clientAddress"] }>(
+	build: (options: Options, env: unknown, request: Request) => EdgeRules,
+	prefix: string,
+): EdgeGate<Options> {
+	let rules: EdgeRules | null = null;
 	return async (request, options, secret, env, record) => {
 		if (!options) return null;
 		try {
-			const { clientAddress, ...rules } = options;
-			limiter ??= new RateLimiter(rules, variable(env, "AUTTER_RATE_LIMIT"));
-			const over = limiter.check(viewOf(request, env, clientAddress));
-			if (!over) return null;
-			if (over.event) {
-				const signed = secret && secret.length >= DECOY_SECRET_MIN_LENGTH ? await signAll(secret, [over.clientText]) : null;
-				record(withClient(over.event, signed?.(over.clientText) ?? ""));
+			rules ??= build(options, env, request);
+			const denied = rules.check(viewOf(request, env, options.clientAddress));
+			if (!denied) return null;
+			if (denied.event) {
+				const signed =
+					denied.clientText && secret && secret.length >= DECOY_SECRET_MIN_LENGTH ? await signAll(secret, [denied.clientText]) : null;
+				record(withClient(denied.event, signed?.(denied.clientText) ?? "", prefix));
 			}
-			return over.deny ? toResponse(request, over.deny) : null;
+			return denied.deny ? toResponse(request, denied.deny) : null;
 		} catch {
-			return null; // the app answers as if there were no limits
+			return null; // the app answers as if there were no rules
 		}
 	};
 }
+
+export const edgeRateLimit = (): EdgeGate<EdgeRateLimitOptions> =>
+	edgeGate((options, env) => new RateLimiter(options, variable(env, "AUTTER_RATE_LIMIT")), "autter.rate_limit");
+
+/** Cloudflare Workers and Vercel say themselves which country a visitor is in. */
+export const edgeAccessRules = (): EdgeGate<EdgeAccessRuleOptions> =>
+	edgeGate((options, env, request) => {
+		const host = (request as { cf?: unknown }).cf ? "cloudflare" : variable(env, "VERCEL") ? "vercel" : undefined;
+		return new AccessRules({ ...options, ...(options.countryFrom || !host ? {} : { countryFrom: host }) }, variable(env, "AUTTER_ACCESS_RULES"));
+	}, "autter.access");

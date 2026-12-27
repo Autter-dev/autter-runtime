@@ -140,9 +140,9 @@ Decoy requests are left out of your request counts and routes.
 - People, scanners and AI agents that look for leaked configuration, keys, source code, backups and admin pages.
 - An attacker who changes address between finding a key and using it. The key gives them away.
 
-To slow down password guessing and other bursts from one visitor, add [rate limits](RATE-LIMITS.md).
+To slow down password guessing and other bursts from one visitor, add [rate limits](RATE-LIMITS.md). To turn away bots and countries, add [bot and country rules](ACCESS-RULES.md). To stop database, shell and file path injections, add [injection protection](INJECTION.md).
 
-Decoys do not stop injection attacks, traffic floods, attacks on your real routes, or someone who signs in with a real stolen password. It catches an attacker who looks around first, and it does not replace fixing the vulnerabilities themselves.
+Decoys do not stop traffic floods, attacks on your real routes, or someone who signs in with a real stolen password. It catches an attacker who looks around first, and it does not replace fixing the vulnerabilities themselves.
 
 ## Your own security scanner
 

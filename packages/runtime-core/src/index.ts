@@ -232,4 +232,25 @@ export {
 	type DecoySigner,
 } from "./decoy-engine.js";
 export { compileAddresses } from "./address-list.js";
+export {
+	AccessRules,
+	knownBot,
+	type AccessDenied,
+	type AccessRuleOptions,
+	type BotKind,
+	type CountrySource,
+	type SearchEngineCheck,
+} from "./access-rules.js";
+export {
+	SqlText,
+	collectInputs,
+	escapesFolder,
+	injectsShell,
+	pathCandidate,
+	shellCandidate,
+	sqlCandidate,
+	type CollectedInput,
+	type PathCandidate,
+	type SqlDialect,
+} from "./injection.js";
 export { RateLimiter, withClient, type RateLimitOptions, type RateLimited } from "./rate-limit.js";

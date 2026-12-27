@@ -37,6 +37,7 @@ import {
 	type RuntimeOutcome,
 } from "@autter/runtime-core";
 import { redactAttributes } from "./redact.js";
+import type { RequestInput } from "./request-input.js";
 import { sharedSlot } from "./shared.js";
 import { settleFlush, type AutterFlushResult } from "./export-errors.js";
 import { recordLogBreadcrumb, rememberThrownBreadcrumbs } from "./breadcrumbs.js";
@@ -155,6 +156,8 @@ export interface OperationState {
 	degraded?: boolean;
 	req?: unknown;
 	res?: unknown;
+	/** What the visitor sent (injection.ts), shared with child operations. */
+	input?: RequestInput;
 	/** Breadcrumbs (breadcrumbs.ts): the request's trail, shared with child operations. */
 	breadcrumbs?: BreadcrumbTrail;
 }
@@ -451,7 +454,7 @@ export function recordOperationAiUsage(usage: AiUsageInput): void {
 	if (state) state.ai = addAiUsage(state.ai, usage);
 }
 
-/** @internal A decoy or rate limit event (decoys.ts, rate-limit.ts): kept whatever `minLevel` is. */
+/** @internal A decoy, rate limit, access rule or injection event: kept whatever `minLevel` is. */
 export function emitDecoyEvent(message: string, attributes: Record<string, unknown>): void {
 	emit("warning", message, {}, attributes);
 }
@@ -718,6 +721,7 @@ function startOperation<T>(
 	);
 	// Child operations and forks add to (and read) the request's breadcrumbs.
 	if (linked && parent) state.breadcrumbs = parent.breadcrumbs ??= new BreadcrumbTrail();
+	if (parent?.input) state.input = parent.input;
 	const operation = operationHandle(state);
 	const run = () =>
 		local.run(state, async () => {

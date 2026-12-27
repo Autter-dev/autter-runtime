@@ -24,6 +24,7 @@ import {
 	type OperationState,
 } from "./logger.js";
 import { isCaptured, markCaptured } from "./captured.js";
+import { gateNodeRequest, sendDecoy } from "./decoys.js";
 
 export { markCaptured } from "./captured.js";
 
@@ -464,7 +465,11 @@ export function autterRequests(options: AutterRequestsOptions = {}) {
 			return;
 		}
 		const state = beginNodeRequest(req, res, options);
-		local.run(state, () => next());
+		local.run(state, () => {
+			const denied = gateNodeRequest(req);
+			if (denied) sendDecoy(req, res, denied);
+			else next();
+		});
 	};
 }
 

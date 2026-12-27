@@ -220,6 +220,11 @@ app.register(autterFastifyErrors);    // Fastify (without it, a thrown error is 
 app.use(autterKoa());                 // Koa: first (same)
 ```
 
+To catch people and agents looking for leaked files and keys, add
+[decoys](DECOYS.md) after your routes: `app.use(autterDecoys())`. To limit how
+many requests one visitor can make, add [rate limits](RATE-LIMITS.md) before
+them: `app.use(autterRateLimit({ perMinute: 300 }))`.
+
 Each records the error on the request span and lets the framework handle it
 as before. On Express the SDK already records the error behind a 5xx without
 the hook, in any router, nested ones with their own error handler included;

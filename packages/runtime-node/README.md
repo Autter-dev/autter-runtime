@@ -31,6 +31,10 @@ app.post("/checkout", async (req, res) => {
 app.use(autterErrorResponse());   // { error: { message, code, why?, fix?, link?, requestId } }
 ```
 
+To be told when somebody attacks your app, use
+`autterRequests({ attackDetection: true })`: see
+[attack detection](https://github.com/Autter-dev/autter-runtime/blob/main/docs/ATTACK-DETECTION.md).
+
 Also: `autterFastify`, `withRuntimeRequest` (fetch-style handlers),
 `runtimeContext.fork` / `runInBackground` / `carrier()` for background work and
 queues, the per-operation AI usage rollup, `waitUntil`, `initAutterLogging`

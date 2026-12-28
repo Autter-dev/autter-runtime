@@ -50,6 +50,13 @@ export interface RuntimeLogRecord {
 	aiCostUsd: number;
 	aiCalls: number;
 	/**
+	 * Who sent the request (migration 0026): the SDK's keyed hash of the
+	 * visitor's address, from `autter.visitor` on a request summary or the
+	 * `.client` attribute of a decoy, injection, rate limit or access record.
+	 * "" when the SDK sent none.
+	 */
+	visitor: string;
+	/**
 	 * Not persisted on runtime_logs. Set for logger-only/edge error records
 	 * (`autter.capture.mode = "log"`, severity ≥ error, or a handled warning
 	 * such as `runtimeContext.degraded`, with `exception.*` present): the
@@ -315,6 +322,7 @@ export function normalizeLogs(request: OtlpLogsRequest, stats?: NormalizeLogsSta
 							nonNegative(attributes["autter.operation.ai.calls"] ?? aiRollup.calls),
 						),
 					),
+					visitor: visitorOf(attributes),
 					...(occurrence ? { occurrence } : {}),
 				});
 			}
@@ -347,6 +355,20 @@ function stringOrNull(value: unknown): string | null {
 	return typeof value === "string" && value ? value.split(/[?#]/)[0]! : null;
 }
 
+/** The `.client` attribute each kind of attack record carries, by `autter.event.type`. */
+const CLIENT_OF: Record<string, string> = {
+	decoy: "autter.decoy.client",
+	injection: "autter.injection.client",
+	rate_limit: "autter.rate_limit.client",
+	access_rule: "autter.access.client",
+};
+
+function visitorOf(attributes: Record<string, unknown>): string {
+	const key = CLIENT_OF[String(attributes["autter.event.type"])] ?? "autter.visitor";
+	const value = attributes[key];
+	return typeof value === "string" && /^[0-9a-f]{32}$/.test(value) ? value : "";
+}
+
 function validDuration(value: unknown): boolean {
 	if (value === undefined || value === null || value === "" || typeof value === "boolean") return false;
 	const n = Number(value);
@@ -375,6 +397,7 @@ export function logTableDDL(db: string, ttlDays = 14): string {
 		attributes String DEFAULT '{}' CODEC(ZSTD(1)), occurred_at DateTime64(3, 'UTC'),
 		ingested_at DateTime64(3, 'UTC') DEFAULT now64(3),
 		${LOG_REQUEST_COLUMNS.map((column) => column.ddl).join(", ")},
+		${LOG_VISITOR_COLUMN},
 		${LOG_REQUEST_ID_INDEX}
 	) ENGINE = ReplacingMergeTree PARTITION BY toDate(occurred_at)
 	ORDER BY (org_id, repository_id, occurred_at, event_id)
@@ -391,6 +414,8 @@ export const LOG_REQUEST_COLUMNS: Array<{ name: string; ddl: string }> = [
 	{ name: "ai_cost_usd", ddl: "ai_cost_usd Float64 DEFAULT 0" },
 	{ name: "ai_calls", ddl: "ai_calls UInt32 DEFAULT 0" },
 ];
+/** Migration 0026 column, shared with the baseline DDL. */
+export const LOG_VISITOR_COLUMN = "visitor String DEFAULT ''";
 export const LOG_REQUEST_ID_INDEX =
 	"INDEX idx_logs_request_id request_id TYPE bloom_filter GRANULARITY 4";
 
@@ -441,4 +466,72 @@ export function requestRollupViewDDL(db: string): string {
 	FROM ${db}.runtime_logs
 	WHERE kind = 'request'
 	GROUP BY org_id, repository_id, service, environment, route, method, bucket_at`;
+}
+
+/**
+ * What each visitor did, per minute (migration 0026), fed by
+ * runtime_visitor_1m_mv. Autter's attack monitor finds the few visitors worth
+ * a closer look here, then reads only their rows in `runtime_logs`. Its query
+ * asks for the last minutes of every organization, so time comes first in the
+ * sorting key. Rows with `visitor = ''` are sign-ins whose sender is unknown.
+ * Read it with sum() and uniqMerge(); like runtime_request_1m it counts a
+ * retried export twice.
+ */
+export function visitorRollupTableDDL(db: string): string {
+	return `CREATE TABLE IF NOT EXISTS ${db}.runtime_visitor_1m (
+		bucket_at DateTime('UTC'),
+		org_id String, repository_id String,
+		service LowCardinality(String), environment LowCardinality(String),
+		visitor String,
+		requests SimpleAggregateFunction(sum, UInt64),
+		unmatched SimpleAggregateFunction(sum, UInt64),
+		not_found SimpleAggregateFunction(sum, UInt64),
+		refused SimpleAggregateFunction(sum, UInt64),
+		sign_ins_failed SimpleAggregateFunction(sum, UInt64),
+		sign_ins_ok SimpleAggregateFunction(sum, UInt64),
+		server_errors SimpleAggregateFunction(sum, UInt64),
+		traps SimpleAggregateFunction(sum, UInt64),
+		unmatched_routes AggregateFunction(uniq, String),
+		refused_routes AggregateFunction(uniq, String),
+		error_routes AggregateFunction(uniq, String)
+	) ENGINE = AggregatingMergeTree PARTITION BY toDate(bucket_at)
+	ORDER BY (bucket_at, org_id, repository_id, service, environment, visitor)
+	TTL bucket_at + INTERVAL 7 DAY`;
+}
+
+/**
+ * Created by migration 0026 only, like runtime_request_1m_mv: it reads a
+ * column an existing runtime_logs lacks until then. A 5xx counts as an error
+ * only on a failed request: a framework's redirect or not-found signal leaves
+ * the handler as an exception too. `traps` counts decoy and injection records.
+ */
+export function visitorRollupViewDDL(db: string): string {
+	return `CREATE MATERIALIZED VIEW IF NOT EXISTS ${db}.runtime_visitor_1m_mv
+	TO ${db}.runtime_visitor_1m AS
+	WITH
+		kind = 'request' AS is_request,
+		is_request AND JSONExtractBool(attributes, 'autter.request.auth') AS is_sign_in,
+		is_request AND JSONExtractBool(attributes, 'autter.request.unmatched') AS is_unmatched,
+		is_request AND NOT is_sign_in AND status_code IN (401, 403) AS is_refused,
+		is_request AND status_code >= 500 AND outcome = 'failed' AS is_server_error,
+		is_server_error OR (is_request AND NOT is_sign_in AND status_code IN (400, 413, 415, 422)) AS is_error,
+		JSONExtractString(attributes, 'autter.request.path') AS unmatched_path
+	SELECT
+		toDateTime(toStartOfMinute(occurred_at), 'UTC') AS bucket_at,
+		org_id, repository_id, service, environment, visitor,
+		countIf(is_request) AS requests,
+		countIf(is_unmatched) AS unmatched,
+		countIf(is_request AND NOT is_unmatched AND NOT is_sign_in AND status_code = 404) AS not_found,
+		countIf(is_refused) AS refused,
+		countIf(is_sign_in AND status_code >= 400 AND status_code < 500) AS sign_ins_failed,
+		countIf(is_sign_in AND status_code >= 200 AND status_code < 400) AS sign_ins_ok,
+		countIf(is_server_error) AS server_errors,
+		countIf(NOT is_request AND JSONExtractString(attributes, 'autter.event.type') IN ('decoy', 'injection')) AS traps,
+		uniqIfState(if(unmatched_path != '', unmatched_path, route), is_unmatched) AS unmatched_routes,
+		uniqIfState(route, is_refused) AS refused_routes,
+		uniqIfState(route, is_error) AS error_routes
+	FROM ${db}.runtime_logs
+	WHERE (visitor != '' AND (kind = 'request' OR kind = ''))
+		OR (kind = 'request' AND JSONExtractBool(attributes, 'autter.request.auth'))
+	GROUP BY bucket_at, org_id, repository_id, service, environment, visitor`;
 }

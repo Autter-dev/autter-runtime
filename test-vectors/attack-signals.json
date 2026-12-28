@@ -1,0 +1,28 @@
+{
+  "about": "What a request summary says about its sender. Checked by packages/runtime-core/test/attack-signals-vectors.test.mjs and adapters/python/test_attack_detection.py.",
+  "secret": "autter_rt_0123456789abcdef",
+  "visitors": [
+    { "address": "203.0.113.7", "visitor": "dd5ff61ea4050bf74d9a3c5a12cbfdad" },
+    { "address": "::ffff:203.0.113.7", "visitor": "dd5ff61ea4050bf74d9a3c5a12cbfdad" },
+    { "address": "2001:DB8::1", "visitor": "30d92ff9004c8ec7ebbc05ad8f9411b9" }
+  ],
+  "noVisitor": ["10.0.0.4", "127.0.0.1", "192.168.1.9", "172.20.0.3", "100.64.0.1", "169.254.1.1", "::1", "fd00::1", "fe80::1", "104.16.0.1", "2606:4700::1", "not-an-address"],
+  "signIn": [
+    { "method": "POST", "path": "/login", "is": true },
+    { "method": "GET", "path": "/login", "is": false },
+    { "method": "POST", "path": "/api/v1/auth/sign-in", "is": true },
+    { "method": "POST", "path": "/api/auth/sign-in/email", "is": true },
+    { "method": "POST", "path": "/oauth/token", "is": true },
+    { "method": "POST", "path": "/verify-otp/", "is": true },
+    { "method": "POST", "path": "/Auth/Callback/Credentials", "is": true },
+    { "method": "POST", "path": "/a/b/c/d/e/login", "is": false },
+    { "method": "POST", "path": "/login-page", "is": false },
+    { "method": "POST", "path": "/blog/how-to-login", "is": false }
+  ],
+  "routes": [
+    { "path": "/orders/42?x=1", "route": "/orders/:id" },
+    { "path": "/u/3F2504E0-4F89-11D3-9A0C-0305E82C3301/x", "route": "/u/:id/x" },
+    { "path": "/f/deadbeef", "route": "/f/:id" },
+    { "path": "/.env", "route": "/.env" }
+  ]
+}

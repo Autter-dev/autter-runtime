@@ -99,6 +99,7 @@ import {
 	requestScopeAttributes,
 	setRequestExceptionCapturer,
 	setRequestSpanAnnotator,
+	setHookAttackDetection,
 	startHookRequest,
 } from "./requests.js";
 import {
@@ -1768,6 +1769,7 @@ export function initAutterServer(options: AutterServerOptions): AutterServer {
 		reportOutcome,
 	});
 	S.hookRequests = options.logging?.requests === true;
+	setHookAttackDetection(S.hookRequests ? options.logging?.attackDetection : undefined);
 	S.expressErrors = options.captureExpressErrors !== false;
 	if (S.expressErrors) installExpressErrorCapture();
 	S.handled = captureHandled;

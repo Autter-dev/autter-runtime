@@ -50,9 +50,12 @@ import {
 import {
 	LOG_REQUEST_COLUMNS,
 	LOG_REQUEST_ID_INDEX,
+	LOG_VISITOR_COLUMN,
 	logTableDDL,
 	requestRollupTableDDL,
 	requestRollupViewDDL,
+	visitorRollupTableDDL,
+	visitorRollupViewDDL,
 } from "./logs.js";
 import { memoryTableDDL, platformEventTableDDL } from "./memory.js";
 import { ingesterInfoTableDDL, SDK_VERSION_VIA_COLUMN, sdkVersionTableDDL } from "./sdk-versions.js";
@@ -343,6 +346,17 @@ export const MIGRATIONS: Migration[] = [
 	// or page exit from runtime-browser 1.12.0, kept 30 days. A new table, so
 	// nothing else changes; CREATE ... IF NOT EXISTS makes it idempotent.
 	{ id: "0025-behavior-steps", statements: [behaviorStepsTableDDL("{db}")] },
+	// Attack detection (1.23.0): who sent each request, as the SDK's keyed
+	// hash, and what each visitor did per minute. The column first, then the
+	// table, then the view that needs both.
+	{
+		id: "0026-visitors",
+		statements: [
+			`ALTER TABLE {db}.runtime_logs ADD COLUMN IF NOT EXISTS ${LOG_VISITOR_COLUMN}`,
+			visitorRollupTableDDL("{db}"),
+			visitorRollupViewDDL("{db}"),
+		],
+	},
 ];
 
 /** The tracking table itself — created by the runner before anything else. */

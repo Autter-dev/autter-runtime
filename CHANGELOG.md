@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+## [1.29.0] - 2026-12-28
+
+Packages: `runtime-node` 1.24.0, `runtime-edge` 1.9.0, `runtime-next` 1.16.0, `otlp-ingester` 1.23.0. The other packages are unchanged. Upgrade the ingester first.
+
+### Attack detection: which visitor sent each request
+
+- New in `runtime-node`, `runtime-edge` and `runtime-next`, off until you add it: `attackDetection` in `autterRequests()`, `autterFastify`, `withRuntimeRequest()`, `withAutter()` and `logging`. Each request summary then says which visitor sent it (a keyed hash of the address, never the address), whether the app has a route for the path, and whether it was a sign-in attempt. Autter uses this to tell you when one visitor probes, guesses passwords or gets past a refusal. It never blocks anyone. `AUTTER_ATTACK_DETECTION=off` turns it off without a code change. See [docs/ATTACK-DETECTION.md](docs/ATTACK-DETECTION.md).
+- Python: new `adapters/python/attack_detection.py` sends the same request summaries from FastAPI, Starlette, Flask and Django. Standard library only.
+- `otlp-ingester`: migration `0026-visitors` adds the column `visitor` to `runtime_logs` and the table `runtime_visitor_1m`, which holds each visitor's counts per minute for 7 days. Both are additive.
+
+### Decoys: tell a reader from a scanner
+
+- Some decoys now mention a page in a sentence, without writing out its path. A visitor who asks for it has read and understood the file, which is recorded as `followed`.
+
+### Fixed
+
+- `runtime-node`: injection and bot rule records are now kept when `minLevel` is `error`, as decoy and rate limit records already were.
+
 ### Ingester: protobufjs 7.6.6
 
 - `otlp-ingester` now requires `protobufjs` 7.6.6, which the ingester uses to decode OTLP protobuf sent to it. In 7.6.5, a malformed message could be read across field and message boundaries ([GHSA-85hq-9rm8-3w8q](https://github.com/advisories/GHSA-85hq-9rm8-3w8q)), and a deeply nested `Any` value could recurse without limit ([GHSA-vr58-973w-rrxh](https://github.com/advisories/GHSA-vr58-973w-rrxh)). If you run your own ingester, rebuild its image or reinstall it. `runtime-node` users get the fixed version through OpenTelemetry's gRPC exporter on their next install.

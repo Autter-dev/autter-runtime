@@ -178,3 +178,36 @@ test("addresses and ranges", () => {
 	assert.deepEqual(invalid, ["::ffff:192.0.2.0/120", "nope", "1.2.3.4/33"]);
 	assert.ok(compileAddresses(["0.0.0.0/0"])("8.8.8.8"));
 });
+
+test("a path a decoy only tells of in words is recognised by any process, and stays a 404", async () => {
+	const { createHmac } = await import("node:crypto");
+	const { DecoyEngine: Engine } = await import("../dist/index.js");
+	const signer = (secret) => (text) => createHmac("sha256", secret).update(text).digest("hex");
+	const sign = signer("a-secret-of-this-project");
+	const ask = (url, headers = {}, address = "203.0.113.9") => ({ method: "GET", url, header: (name) => headers[name], address });
+	const reader = new Engine();
+	const id = () => "0123456789ab";
+	const file = reader.answer(reader.plan(ask("/.env"), id, 0), sign, 0).answer.body;
+	const folder = /in the folder (ops-[0-9a-f]{20})\./.exec(file)[1];
+	assert.ok(!file.includes(`internal/`), "the path is never written out");
+	const follow = (engine, request, key = sign, now = 42_000) => {
+		const plan = engine.plan(request, id, now);
+		if (!plan) return null;
+		const { events, deny } = engine.begin(plan, key, now);
+		assert.equal(deny, null);
+		assert.equal(engine.answer(plan, key, now), null, "the app's own 404 answers");
+		return events[0]?.attributes ?? null;
+	};
+	const seen = follow(reader, ask(`/internal/${folder}`));
+	assert.equal(seen["autter.decoy.action"], "followed");
+	assert.equal(seen["autter.decoy.after_seconds"], 42);
+	assert.equal(seen["autter.decoy.path"], "/.env");
+	// Another process knows neither the file nor when it was read, only that it is ours.
+	const elsewhere = follow(new Engine(), ask(`/api/internal/${folder}/`));
+	assert.equal(elsewhere["autter.decoy.id"], seen["autter.decoy.id"]);
+	assert.equal("autter.decoy.after_seconds" in elsewhere, false);
+	assert.equal(follow(new Engine(), ask(`/internal/${folder}`), signer("another-project-secret")), null);
+	assert.equal(follow(new Engine(), ask("/internal/ops-0123456789ab00000000")), null);
+	assert.equal(follow(new Engine(), ask(`/internal/${folder}`, { referer: "https://elsewhere.test" })), null, "a page can cause it");
+	assert.equal(follow(new Engine(), ask(`/${folder}`)), null);
+});

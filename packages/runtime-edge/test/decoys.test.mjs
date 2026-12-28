@@ -114,3 +114,36 @@ test("access rules: bots, and the country Cloudflare or Vercel names", async () 
 	assert.equal(await ask(worker({ blockCountries: ["KP"] }), { "cf-ipcountry": "KP" }, true), 200, "watch mode");
 	assert.equal(await ask(worker({ blockCountries: ["KP"], respond: "block" }), { "cf-ipcountry": "KP" }), 200, "a header nobody vouches for");
 });
+
+test("attack detection: the hash decoys carry, unmatched routes and sign-ins, only when it is on", async () => {
+	const run = async (attackDetection, { env = {}, cf = {} } = {}) => {
+		const posts = [];
+		const pending = [];
+		const app = withAutter(
+			{
+				apiKey: "autter_rt_test_key_0123456789", service: "edge-api", endpoint: "https://ingest.test", decoys: true, attackDetection,
+				routeOf: (request) => (new URL(request.url).pathname.startsWith("/items/") ? "/items/:id" : undefined),
+				fetch: async (_url, init) => (posts.push(JSON.parse(init.body)), new Response("{}")),
+			},
+			async () => new Response(null, { status: 404 }),
+		);
+		for (const [method, path] of [["GET", "/nope"], ["POST", "/api/auth/sign-in"], ["GET", "/items/a"], ["GET", "/.env"]]) {
+			const request = new Request(`https://edge.test${path}`, { method, headers: { "cf-connecting-ip": ATTACKER } });
+			if (cf) Object.defineProperty(request, "cf", { value: cf });
+			await app.fetch(request, env, { waitUntil: (p) => pending.push(p) });
+		}
+		await Promise.all(pending);
+		assert.ok(!JSON.stringify(posts).includes(ATTACKER));
+		return posts.flatMap((p) => p.resourceLogs[0].scopeLogs[0].logRecords).map((r) => Object.fromEntries(r.attributes.map((a) => [a.key, Object.values(a.value)[0]])));
+	};
+	const [missing, signIn, item, decoy] = await run(true);
+	assert.match(missing["autter.visitor"], /^[0-9a-f]{32}$/);
+	assert.equal(decoy["autter.decoy.client"], missing["autter.visitor"]);
+	assert.equal(missing["autter.request.unmatched"], true);
+	assert.equal(item["autter.request.unmatched"], undefined);
+	assert.equal(signIn["autter.request.auth"], true);
+	const added = (records) => records.flatMap((r) => Object.keys(r)).filter((key) => /^autter\.(?:visitor|request\.(?:unmatched|auth|path))$/.test(key));
+	assert.deepEqual(added(await run(undefined)), []);
+	assert.deepEqual(added(await run(true, { env: { AUTTER_ATTACK_DETECTION: "off" } })), []);
+	assert.equal((await run(true, { cf: null }))[0]["autter.visitor"], undefined, "no host to trust the header from");
+});

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { normalizeLogs, logTableDDL } from "./logs.js";
+import { MIGRATIONS } from "./migrations.js";
+import { LOG_VISITOR_COLUMN, normalizeLogs, logTableDDL, visitorRollupTableDDL, visitorRollupViewDDL } from "./logs.js";
 import { normalizeTraces } from "./normalize-otlp.js";
 import { decodeLogsRequest } from "./otlp-proto.js";
 
@@ -281,4 +282,30 @@ test("a promoted error carries the running commit: the record's beats the resour
 		assert.equal(row.occurrence?.attributes?.["deployment.commit"], undefined, bad);
 	}
 	assert.equal("commit" in oneRecord({}, {}).occurrence!, false);
+});
+
+test("visitor: the SDK's hash, from summaries and from every kind of attack record", () => {
+	const visitor = "0123456789abcdef".repeat(2);
+	const of = (attributes: Record<string, string>) =>
+		normalizeLogs({
+			resourceLogs: [{ scopeLogs: [{ logRecords: [{ timeUnixNano: "1", attributes: Object.entries(attributes).map(([key, stringValue]) => ({ key, value: { stringValue } })) }] }] }],
+		})[0]!.visitor;
+	assert.equal(of({ "autter.operation.kind": "request", "autter.visitor": visitor }), visitor);
+	for (const [type, key] of [["decoy", "autter.decoy.client"], ["injection", "autter.injection.client"], ["rate_limit", "autter.rate_limit.client"], ["access_rule", "autter.access.client"]])
+		assert.equal(of({ "autter.event.type": type!, [key!]: visitor }), visitor, type);
+	assert.equal(of({ "autter.operation.kind": "request" }), "");
+	assert.equal(of({ "autter.visitor": "203.0.113.9" }), "", "never anything but the hash");
+});
+
+test("migration 0026 adds the column, then the table, then the view that needs both", () => {
+	const migration = MIGRATIONS.find((m) => m.id === "0026-visitors")!;
+	assert.equal(MIGRATIONS.at(-1), migration);
+	assert.deepEqual(migration.statements, [
+		`ALTER TABLE {db}.runtime_logs ADD COLUMN IF NOT EXISTS ${LOG_VISITOR_COLUMN}`,
+		visitorRollupTableDDL("{db}"),
+		visitorRollupViewDDL("{db}"),
+	]);
+	assert.ok(logTableDDL("db").includes(LOG_VISITOR_COLUMN), "a fresh database gets the same table");
+	assert.match(visitorRollupTableDDL("db"), /ORDER BY \(bucket_at, org_id/);
+	assert.match(visitorRollupTableDDL("db"), /INTERVAL 7 DAY/);
 });

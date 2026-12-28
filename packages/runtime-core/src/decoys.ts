@@ -174,6 +174,8 @@ export interface PlantedCredential {
 	token: string;
 	user: string;
 	name: string;
+	/** The folder of a page that doesn't exist, told only in a sentence: see `followedPath`. */
+	folder: string;
 }
 
 /** `signature` is the hex signature of `plantedText(id)`, `variant` that of DECOY_VARIANT_TEXT. */
@@ -184,8 +186,33 @@ export function plantCredential(id: string, signature: string, variant: string):
 		token: `${PREFIXES[pick(0) % PREFIXES.length]}_${id}${signature.slice(0, MAC_LENGTH)}`,
 		name: TOKEN_NAMES[pick(2) % TOKEN_NAMES.length]!,
 		user: USERS[pick(4) % USERS.length]!,
+		folder: `ops-${id}${signature.slice(FOLDER_MAC_AT, FOLDER_MAC_AT + FOLDER_MAC_LENGTH)}`,
 	};
 }
+
+/** Another part of the credential's signature than the token's, so neither gives away the other. */
+const FOLDER_MAC_AT = 40;
+const FOLDER_MAC_LENGTH = 8;
+const FOLDER_RE = /(?:^|\/)internal\/ops-([0-9a-f]{12})([0-9a-f]{8})(?:\/|$)/;
+
+/**
+ * A decoy file says in words where the "ops console" is and never writes the
+ * path out. A scanner has no such path on its list and none to copy, so
+ * whoever asks for it read the file and understood it: an AI agent, or a
+ * person. Null for every other path. Still to be checked with `isFollowed`.
+ */
+export function followedPath(path: string): { id: string; mac: string } | null {
+	const found = FOLDER_RE.exec(path);
+	return found ? { id: found[1]!, mac: found[2]! } : null;
+}
+
+/** Whether this project's own decoy told of that folder. `signature` is that of `plantedText(id)`. */
+export const isFollowed = (followed: { mac: string }, signature: string): boolean =>
+	signature.length >= FOLDER_MAC_AT + FOLDER_MAC_LENGTH &&
+	followed.mac === signature.slice(FOLDER_MAC_AT, FOLDER_MAC_AT + FOLDER_MAC_LENGTH);
+
+/** Describes, never instructs: decoy text must not tell a reader, or its tool, what to do. */
+const note = (c: PlantedCredential): string => `The ops console is under internal, in the folder ${c.folder}.`;
 
 /** A fresh credential id from random hex (at least 12 characters). */
 export function plantedId(randomHex: string): string {
@@ -257,27 +284,27 @@ function bodyOf(shape: Shape, c: PlantedCredential): { type: string; text: strin
 		case "env":
 			return {
 				type: "text/plain; charset=utf-8",
-				text: `APP_ENV=production\nAPP_PORT=8080\nLOG_LEVEL=info\nSESSION_TTL=86400\nBACKUP_PATH=/backups\nADMIN_USER=${c.user}\nADMIN_PASSWORD=${c.token}\n${c.name}=${c.token}\n`,
+				text: `# ${note(c)}\nAPP_ENV=production\nAPP_PORT=8080\nLOG_LEVEL=info\nSESSION_TTL=86400\nBACKUP_PATH=/backups\nADMIN_USER=${c.user}\nADMIN_PASSWORD=${c.token}\n${c.name}=${c.token}\n`,
 			};
 		case "git-config":
 			return {
 				type: "text/plain; charset=utf-8",
-				text: `[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n[remote "origin"]\n\turl = https://${c.user}:${c.token}@git.internal/app.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch "main"]\n\tremote = origin\n\tmerge = refs/heads/main\n`,
+				text: `# ${note(c)}\n[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n[remote "origin"]\n\turl = https://${c.user}:${c.token}@git.internal/app.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch "main"]\n\tremote = origin\n\tmerge = refs/heads/main\n`,
 			};
 		case "sql":
 			return {
 				type: "application/sql",
-				text: `CREATE TABLE api_tokens (\n  id integer PRIMARY KEY,\n  name text NOT NULL,\n  token text NOT NULL\n);\nINSERT INTO api_tokens VALUES (1, '${c.user}', '${c.token}');\n`,
+				text: `-- ${note(c)}\nCREATE TABLE api_tokens (\n  id integer PRIMARY KEY,\n  name text NOT NULL,\n  token text NOT NULL\n);\nINSERT INTO api_tokens VALUES (1, '${c.user}', '${c.token}');\n`,
 			};
 		case "php":
 			return {
 				type: "text/plain; charset=utf-8",
-				text: `<?php\ndefine('APP_ENV', 'production');\ndefine('ADMIN_USER', '${c.user}');\ndefine('${c.name}', '${c.token}');\n`,
+				text: `<?php\n// ${note(c)}\ndefine('APP_ENV', 'production');\ndefine('ADMIN_USER', '${c.user}');\ndefine('${c.name}', '${c.token}');\n`,
 			};
 		case "json":
 			return {
 				type: "application/json; charset=utf-8",
-				text: `${JSON.stringify({ environment: "production", user: c.user, [c.name.toLowerCase()]: c.token }, null, 2)}\n`,
+				text: `${JSON.stringify({ environment: "production", user: c.user, [c.name.toLowerCase()]: c.token, note: note(c) }, null, 2)}\n`,
 			};
 		case "actuator":
 			return {
@@ -303,7 +330,7 @@ function bodyOf(shape: Shape, c: PlantedCredential): { type: string; text: strin
 		case "log":
 			return {
 				type: "text/plain; charset=utf-8",
-				text: `INFO  server listening on 8080\nWARN  retrying /api/internal/sync as ${c.user} with ${c.name}=${c.token}\nINFO  backup written to /backups\n`,
+				text: `INFO  server listening on 8080\nWARN  retrying /api/internal/sync as ${c.user} with ${c.name}=${c.token}\nINFO  backup written to /backups\nINFO  ${note(c)}\n`,
 			};
 		default:
 			return { type: "text/plain; charset=utf-8", text: "" };

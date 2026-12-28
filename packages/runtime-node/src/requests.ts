@@ -12,6 +12,7 @@ import {
 	resolveRequestId,
 	responseStatusOf,
 	toClientError,
+	type AttackDetectionOptions,
 } from "@autter/runtime-core";
 import {
 	createRequestState,
@@ -24,6 +25,7 @@ import {
 	type OperationState,
 } from "./logger.js";
 import { isCaptured, markCaptured } from "./captured.js";
+import { fetchAttackSignals, nodeAttackSignals } from "./attack-detection.js";
 import { gateNodeRequest, sendDecoy } from "./decoys.js";
 import { fetchInput, nodeInput } from "./request-input.js";
 
@@ -60,6 +62,13 @@ export interface AutterRequestsOptions {
 	requestIdHeader?: string;
 	/** Honour an inbound request id that matches `^[\w.-]{8,128}$`. Default true. */
 	trustRequestId?: boolean;
+	/**
+	 * Say in each summary which visitor sent the request (a keyed hash, never
+	 * the address), whether the app had no route for it, and whether it was a
+	 * sign-in attempt, so Autter can tell you when somebody attacks your app.
+	 * `AUTTER_ATTACK_DETECTION=off` turns it off without a code change. Default false.
+	 */
+	attackDetection?: boolean | AttackDetectionOptions<IncomingMessage>;
 }
 
 export interface AutterErrorResponseOptions {
@@ -95,6 +104,14 @@ export interface RuntimeRequestOptions {
 	 * recorded with its stack and still answered as a 4xx. Default false.
 	 */
 	errorResponse?: boolean | ((error: unknown) => boolean);
+	/**
+	 * As in `autterRequests()`. A fetch `Request` has no address, so it needs
+	 * `clientAddress`: `{ clientAddress: (r) => r.headers.get("x-real-ip") }`,
+	 * with a header your host always overwrites. Default false.
+	 */
+	attackDetection?: boolean | AttackDetectionOptions<Request>;
+	/** @internal The framework calls the handler only for a route it matched (Next.js), so a 404 is the app's answer. */
+	routeMatched?: boolean;
 }
 
 function decide(rule: boolean | ((error: unknown) => boolean) | undefined, error: unknown, fallback: boolean): boolean {
@@ -361,6 +378,8 @@ function finishRequest(
 		status: number;
 		aborted: boolean;
 		span?: SpanContext;
+		/** See attack-detection.ts. */
+		attack: Record<string, string | boolean>;
 	},
 ): void {
 	if (state.sealed) return;
@@ -387,6 +406,7 @@ function finishRequest(
 			"http.route": input.route,
 			"http.response.status_code": input.status,
 			"autter.request.aborted": input.aborted,
+			...input.attack,
 		},
 		...(input.span ? { span: input.span } : {}),
 	});
@@ -397,7 +417,7 @@ function beginNodeRequest(
 	req: IncomingMessage,
 	res: ServerResponse,
 	options: AutterRequestsOptions,
-	route?: () => string | null,
+	attackSignals: ReturnType<typeof nodeAttackSignals>,
 ): OperationState {
 	const header = (options.requestIdHeader ?? DEFAULT_REQUEST_ID_HEADER).toLowerCase();
 	const requestId = resolveRequestId(
@@ -405,6 +425,7 @@ function beginNodeRequest(
 	);
 	const method = (req.method ?? "GET").toUpperCase();
 	const path = pathOf(req);
+	const attack = attackSignals(req);
 	const state = createRequestState({
 		name: `${method} ${normalizeRoutePath(path)}`,
 		requestId,
@@ -430,11 +451,14 @@ function beginNodeRequest(
 	bindEmitter(res, state);
 	let finished = false;
 	const done = () => {
+		if (state.sealed) return;
+		const route = expressRouteOf(req);
 		finishRequest(state, {
 			method,
-			route: route?.() ?? expressRouteOf(req) ?? normalizeRoutePath(path),
+			route: route ?? normalizeRoutePath(path),
 			status: res.statusCode,
 			aborted: !finished,
+			attack: attack(res.statusCode, route),
 			...(spanContext ? { span: spanContext } : {}),
 		});
 	};
@@ -457,6 +481,7 @@ function beginNodeRequest(
  */
 export function autterRequests(options: AutterRequestsOptions = {}) {
 	const ignored = compileIgnore(options.ignore);
+	const attackSignals = nodeAttackSignals(options.attackDetection);
 	return function autterRequestsMiddleware(
 		req: IncomingMessage,
 		res: ServerResponse,
@@ -466,7 +491,7 @@ export function autterRequests(options: AutterRequestsOptions = {}) {
 			next();
 			return;
 		}
-		const state = beginNodeRequest(req, res, options);
+		const state = beginNodeRequest(req, res, options, attackSignals);
 		local.run(state, () => {
 			const denied = gateNodeRequest(req);
 			if (denied) sendDecoy(req, res, denied);
@@ -513,6 +538,7 @@ export function autterErrorResponse(options: AutterErrorResponseOptions = {}) {
 // ---------------------------------------------------------------------------
 
 interface FastifyLikeRequest {
+	ip?: string;
 	url: string;
 	method: string;
 	raw: IncomingMessage;
@@ -549,6 +575,7 @@ export function autterFastify(
 	const opts = options ?? {};
 	const header = (opts.requestIdHeader ?? DEFAULT_REQUEST_ID_HEADER).toLowerCase();
 	const ignored = compileIgnore(opts.ignore);
+	const attackSignals = nodeAttackSignals(opts.attackDetection);
 	const stateOf = (request: FastifyLikeRequest) =>
 		request[REQUEST_STATE] as OperationState | undefined;
 	fastify.addHook("onRequest", ((request: FastifyLikeRequest, reply: FastifyLikeReply, next: HookDone) => {
@@ -560,6 +587,7 @@ export function autterFastify(
 			opts.trustRequestId === false ? undefined : request.headers[header],
 		);
 		const method = String(request.method ?? "GET").toUpperCase();
+		const attack = attackSignals(request.raw, request.ip);
 		const state = createRequestState({
 			name: `${method} ${normalizeRoutePath(request.url)}`,
 			requestId,
@@ -580,17 +608,19 @@ export function autterFastify(
 		bindEmitter(request.raw, state);
 		bindEmitter(reply.raw, state);
 		let finished = false;
-		const finish = (aborted: boolean) =>
+		const finish = (aborted: boolean) => {
+			if (state.sealed) return;
+			const route = request.routeOptions?.url ?? request.routerPath ?? null;
+			const status = reply.raw.statusCode || reply.statusCode;
 			finishRequest(state, {
 				method,
-				route:
-					request.routeOptions?.url ??
-					request.routerPath ??
-					normalizeRoutePath(request.url),
-				status: reply.raw.statusCode || reply.statusCode,
+				route: route ?? normalizeRoutePath(request.url),
+				status,
 				aborted,
+				attack: attack(status, route),
 				...(spanContext ? { span: spanContext } : {}),
 			});
+		};
 		reply.raw.once("finish", () => {
 			finished = true;
 			finish(false);
@@ -670,6 +700,7 @@ export function withRuntimeRequest<A extends unknown[]>(
 ): (request: Request, ...rest: A) => Promise<Response> {
 	const header = (options.requestIdHeader ?? DEFAULT_REQUEST_ID_HEADER).toLowerCase();
 	const ignored = compileIgnore(options.ignore);
+	const attackSignals = fetchAttackSignals(options.attackDetection);
 	return async (request: Request, ...rest: A): Promise<Response> => {
 		let pathname = "/";
 		try {
@@ -723,6 +754,7 @@ export function withRuntimeRequest<A extends unknown[]>(
 				name: `${method} ${options.name ?? route}`,
 				status,
 				aborted,
+				attack: attackSignals(request)(status, options.route ?? (options.routeMatched ? route : null)),
 				...(spanContext ? { span: spanContext } : {}),
 			});
 			if (options.waitUntil) {
@@ -740,6 +772,12 @@ export function withRuntimeRequest<A extends unknown[]>(
 // Zero-code hook mode (logging.requests: true) — EXPERIMENTAL
 // ---------------------------------------------------------------------------
 
+let hookSignals = nodeAttackSignals(undefined);
+/** @internal server.ts passes `logging.attackDetection` on. */
+export function setHookAttackDetection(option: AutterRequestsOptions["attackDetection"]): void {
+	hookSignals = nodeAttackSignals(option);
+}
+
 /**
  * @internal Called from the HTTP instrumentation's response hook for every
  * incoming request when `logging.requests` is on. Enters the request store
@@ -749,6 +787,6 @@ export function withRuntimeRequest<A extends unknown[]>(
 export function startHookRequest(res: ServerResponse): void {
 	const req = (res as ServerResponse & { req?: IncomingMessage }).req;
 	if (!req || (req as unknown as Record<symbol, unknown>)[REQUEST_STATE]) return;
-	const state = beginNodeRequest(req, res, {});
+	const state = beginNodeRequest(req, res, {}, hookSignals);
 	local.enterWith(state);
 }

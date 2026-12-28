@@ -8,6 +8,8 @@ import {
 	decoyAnswer,
 	decoyClientText,
 	decoyPlaceText,
+	followedPath,
+	isFollowed,
 	isPlanted,
 	plantCredential,
 	plantedId,
@@ -77,6 +79,8 @@ export interface DecoyPlan {
 	match: DecoyMatch | null;
 	/** @internal */
 	candidates: CredentialCandidate[];
+	/** @internal A path only a decoy file told of, in words. */
+	followed: { id: string; mac: string } | null;
 	/** @internal */
 	address: string | null;
 	/** @internal */
@@ -157,9 +161,10 @@ export class DecoyEngine {
 	/** Scanners ask for hundreds of paths: past this the app's own 404 answers and nothing is recorded. */
 	private readonly answers = new BurstLimiter(30, 2000);
 	private readonly uses = new BurstLimiter(3, 60_000);
+	private readonly follows = new BurstLimiter(3, 60_000);
 	private readonly denials = new BurstLimiter(1, 60_000);
 	/** Where a credential was planted, when this process planted it. */
-	private readonly planted = new Map<string, { kind: DecoyKind; path: string }>();
+	private readonly planted = new Map<string, { kind: DecoyKind; path: string; at: number }>();
 
 	constructor(options: DecoyOptions = {}, env?: string) {
 		this.mode = defenceMode(options.respond, env);
@@ -174,13 +179,16 @@ export class DecoyEngine {
 	plan(request: DecoyRequest, newId: () => string, now = Date.now()): DecoyPlan | null {
 		const match = this.find(request.url);
 		const candidates = credentialCandidates((name) => request.header(name), request.url);
-		if (!match && !candidates.length && !this.tracker.hasRules(now)) return null;
+		const followed = followedPath(cleanPath(request.url) ?? "");
+		if (!match && !candidates.length && !followed && !this.tracker.hasRules(now)) return null;
 		const address = request.address ? normalizeClientIp(request.address) : null;
 		const plan: DecoyPlan = {
 			texts: [],
 			path: cleanPath(request.url) ?? (request.url.split(/[?#]/)[0] || "/"),
-			match: match && !(address && this.allowed(address)) && /^(?:GET|HEAD|POST)$/i.test(request.method) ? match : null,
+			// The app's own 404 answers a path a decoy told of.
+			match: match && !followed && !(address && this.allowed(address)) && /^(?:GET|HEAD|POST)$/i.test(request.method) ? match : null,
 			candidates,
+			followed,
 			address,
 			unblockable: whyUnblockable(request, address, this.allowed),
 			fromPage: pageOf(request),
@@ -189,6 +197,7 @@ export class DecoyEngine {
 		};
 		if (address) plan.texts.push(decoyClientText(address));
 		for (const candidate of candidates) plan.texts.push(plantedText(candidate.id));
+		if (followed) plan.texts.push(plantedText(followed.id));
 		if (plan.match?.plants) {
 			plan.texts.push(DECOY_VARIANT_TEXT);
 			if (address) plan.texts.push(decoyPlaceText(address, plan.match.path));
@@ -222,6 +231,26 @@ export class DecoyEngine {
 					...(left ? { "autter.decoy.repeated": left } : {}),
 				}),
 			);
+		}
+		const { followed } = plan;
+		if (followed && !plan.fromPage && isFollowed(followed, sign(plantedText(followed.id)))) {
+			const origin = this.planted.get(followed.id);
+			const left = this.follows.take(followed.id, "followed", now);
+			// Recorded only. It says who the visitor may be, not what to do about it.
+			if (left >= 0)
+				events.push({
+					message: `A visitor acted on what ${origin?.path ?? "a decoy"} says in words`,
+					attributes: {
+						"autter.event.type": "decoy",
+						"autter.decoy.action": "followed",
+						...(origin ? { "autter.decoy.kind": origin.kind, "autter.decoy.path": origin.path } : {}),
+						"autter.decoy.id": followed.id,
+						...(client ? { "autter.decoy.client": client } : {}),
+						"autter.decoy.mode": this.mode,
+						...(origin ? { "autter.decoy.after_seconds": Math.max(0, Math.round((now - origin.at) / 1000)) } : {}),
+						...(left ? { "autter.decoy.repeated": left } : {}),
+					},
+				});
 		}
 		const rule = this.mode === "off" || plan.unblockable || !client ? null : this.tracker.check(client, plan.path, now);
 		if (!rule) return { events, deny: null };
@@ -257,7 +286,7 @@ export class DecoyEngine {
 		const text = this.credentialText(plan, sign);
 		const credential = text ? plantCredential(plan.newId, sign(text), sign(DECOY_VARIANT_TEXT)) : null;
 		if (credential) {
-			this.planted.set(credential.id, { kind: match.kind, path: match.path });
+			this.planted.set(credential.id, { kind: match.kind, path: match.path, at: now });
 			if (this.planted.size > 2000) this.planted.delete(this.planted.keys().next().value as string);
 		}
 		return {

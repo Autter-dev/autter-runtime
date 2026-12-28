@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
+import type { IncomingMessage } from "node:http";
 import {
 	trace,
 	type Attributes,
@@ -25,6 +26,7 @@ import {
 	toSpanAttributes,
 	userContext,
 	LEVEL_SEVERITY,
+	type AttackDetectionOptions,
 	type AiRollup,
 	type AiUsageInput,
 	BreadcrumbTrail,
@@ -110,6 +112,8 @@ export interface RuntimeLoggingOptions {
 	 * pipelined requests on one socket — prefer `autterRequests()`. Default false.
 	 */
 	requests?: boolean;
+	/** Attack detection for the summaries of `requests: true`; elsewhere set it on `autterRequests()` itself. Default false. */
+	attackDetection?: boolean | AttackDetectionOptions<IncomingMessage>;
 }
 
 export interface RuntimeOperation {
@@ -278,7 +282,7 @@ interface EmitOptions {
 }
 
 /** Sent whatever `minLevel` is, like a request summary. */
-const KEPT_EVENTS = new Set<unknown>(["decoy", "rate_limit"]);
+const KEPT_EVENTS = new Set<unknown>(["decoy", "rate_limit", "access_rule", "injection"]);
 
 function emit(
 	level: RuntimeLogLevel,

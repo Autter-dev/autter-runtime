@@ -150,6 +150,7 @@ export type {
 	AutterRequestsOptions,
 	AutterErrorResponseOptions,
 	AutterErrorHandlerOptions,
+	AutterAttackDetectionOptions,
 	AutterDecoyOptions,
 	AutterFetchDecoyOptions,
 	AutterFetchRateLimitOptions,
@@ -273,6 +274,7 @@ export function withRuntimeRequest<A extends unknown[]>(
 ): (request: Request, ...rest: A) => Promise<Response> {
 	return nodeWithRuntimeRequest(handler, {
 		...options,
+		routeMatched: true,
 		waitUntil: options.waitUntil ?? scheduleAfter,
 	});
 }

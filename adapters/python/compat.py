@@ -376,6 +376,19 @@ MANIFEST: dict[str, Any] = json.loads(
                 "@autter/runtime-browser": "1.12.0",
                 "@autter/runtime-next": "1.13.0"
             }
+        },
+        {
+            "id": "attack_detection",
+            "title": "Attack detection: which visitor sent each request, as a keyed hash",
+            "ingester": "1.23.0",
+            "migrations": [
+                "0026-visitors"
+            ],
+            "sdks": {
+                "@autter/runtime-node": "1.24.0",
+                "@autter/runtime-edge": "1.9.0",
+                "@autter/runtime-next": "1.16.0"
+            }
         }
     ]
 }

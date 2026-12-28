@@ -66,15 +66,17 @@ import {
 } from "@autter/runtime-core";
 import {
 	edgeAccessRules,
+	edgeAttackSignals,
 	edgeDecoys,
 	edgeRateLimit,
 	edgeSecret,
 	type EdgeAccessRuleOptions,
+	type EdgeAttackDetectionOptions,
 	type EdgeDecoyOptions,
 	type EdgeRateLimitOptions,
 } from "./decoys.js";
 
-export type { EdgeAccessRuleOptions, EdgeDecoyOptions, EdgeRateLimitOptions } from "./decoys.js";
+export type { EdgeAccessRuleOptions, EdgeAttackDetectionOptions, EdgeDecoyOptions, EdgeRateLimitOptions } from "./decoys.js";
 
 export {
 	CODE_PATTERN,
@@ -134,6 +136,14 @@ export interface AutterEdgeOptions {
 	 * `respond: "block"`. Default off.
 	 */
 	accessRules?: EdgeAccessRuleOptions;
+	/**
+	 * Say in each summary which visitor sent the request (a keyed hash, never
+	 * the address), whether the app had no route for it, and whether it was a
+	 * sign-in attempt, so Autter can tell you when somebody attacks your app.
+	 * Works by itself on Cloudflare Workers and Vercel; elsewhere set
+	 * `clientAddress`. `AUTTER_ATTACK_DETECTION=off` turns it off. Default false.
+	 */
+	attackDetection?: boolean | EdgeAttackDetectionOptions;
 	/** Drop plain records below this level (summaries always kept). */
 	minLevel?: RuntimeLogLevel;
 	/** Also print records as JSON lines. Default false. */
@@ -506,6 +516,7 @@ export function withAutter<Env = unknown, Ctx = EdgeExecutionContext>(
 	const visitDecoys = edgeDecoys();
 	const limitRate = edgeRateLimit();
 	const checkAccess = edgeAccessRules();
+	const attackSignals = edgeAttackSignals();
 
 	// Sends every queued record to the destination captured when it was
 	// queued, in batches of up to 50 records that share one destination.
@@ -563,8 +574,10 @@ export function withAutter<Env = unknown, Ctx = EdgeExecutionContext>(
 		let thrown: unknown;
 		let response: Response | undefined;
 		let decoyed = false;
+		const secret = edgeSecret(opts.decoys, opts.apiKey, env);
+		// Signed beside the handler, not before it.
+		const signalling = opts.attackDetection ? attackSignals(request, opts.attackDetection, secret, env) : null;
 		try {
-			const secret = edgeSecret(opts.decoys, opts.apiKey, env);
 			const limited =
 				(await checkAccess(request, opts.accessRules, secret, env, runtime.decoy)) ??
 				(await limitRate(request, opts.rateLimit, secret, env, runtime.decoy));
@@ -588,7 +601,8 @@ export function withAutter<Env = unknown, Ctx = EdgeExecutionContext>(
 				});
 			}
 		}
-		const records = runtime.finish(status, request.signal?.aborted === true);
+		const attack = signalling && (await signalling);
+		const records = runtime.finish(status, request.signal?.aborted === true, attack?.(status, opts.routeOf?.(request) ?? null));
 		state.inFlight.delete(runtime.handle);
 		// Without a key nothing is queued: a later request with a key must not
 		// send these records under its own key, service or environment.
@@ -1078,7 +1092,7 @@ function buildRuntime(
 			capture(err, attrs, false);
 		},
 	};
-	const finish = (status: number, aborted: boolean) => {
+	const finish = (status: number, aborted: boolean, attack: Record<string, string | boolean> = {}) => {
 		if (sealed) return emitted;
 		drainLogged();
 		// Counts the burst limit left out that no sent record carried.
@@ -1112,6 +1126,7 @@ function buildRuntime(
 				"autter.operation.level": maxLevel(inline.level, level),
 				"http.response.status_code": status,
 				"autter.request.aborted": aborted,
+				...attack,
 				// The reported error makes it a failed request in the counts,
 				// which then don't count the error record again.
 				...(countRequest && errorReported ? { "autter.request.error_reported": true } : {}),

@@ -27,7 +27,9 @@
  *   6. `verify` (Node CLI and Python compat.py): a tagged test event read
  *      back through GET /v1/verify from the real tables, with no rollup row;
  *      against the wrong-password ingester it stops at "storage".
- *      Needs `npm run build -w @autter/runtime-node` too, and python3.
+ *      Needs `npm run build -w @autter/runtime-node` too, and python3;
+ *   7. attack detection: migration 0026's column and view, on request
+ *      summaries and decoy records sent to /v1/logs.
  * and reports (without asserting) whether the server itself deduplicates a
  * retried async insert by its token when the ingester's receipts are off.
  * Exits non-zero on the first failed assertion.
@@ -332,6 +334,59 @@ async function checkLlmCacheColumns(ingester, migrations) {
 	);
 }
 
+/** Request summaries and attack records of one visitor, as the SDKs send them. */
+async function checkVisitors(ingester, migrations) {
+	check(migrations.includes("0026-visitors"), "migration 0026 applied", migrations.slice(-3));
+	const service = `e2e-${RUN}-visitors`;
+	const visitor = "a".repeat(32);
+	// The middle of a minute, so the rows never straddle two.
+	const at = BigInt(Math.floor(Date.now() / 60_000) * 60_000 - 30_000) * 1_000_000n;
+	const value = (v) => (typeof v === "boolean" ? { boolValue: v } : typeof v === "number" ? { intValue: String(v) } : { stringValue: v });
+	const record = (attributes, i) => ({
+		timeUnixNano: String(at + BigInt(i) * 1_000_000n), severityNumber: 9, severityText: "info", body: { stringValue: "e2e" },
+		attributes: Object.entries(attributes).map(([key, v]) => ({ key, value: value(v) })),
+	});
+	const request = (method, route, status, more = {}) => ({
+		"autter.event.type": "operation", "autter.operation.kind": "request", "autter.operation.outcome": status >= 500 ? "failed" : "succeeded",
+		"autter.operation.duration_ms": 5, "http.request.method": method, "http.route": route, "http.response.status_code": status,
+		"autter.visitor": visitor, ...more,
+	});
+	const sent = [
+		...["/a", "/b", "/b"].map((route) => request("GET", route, 404, { "autter.request.unmatched": true })),
+		request("GET", "*", 404, { "autter.request.unmatched": true, "autter.request.path": "/c" }),
+		request("GET", "/items/:id", 404),
+		request("GET", "/admin", 403),
+		request("GET", "/admin", 200),
+		request("POST", "/login", 401, { "autter.request.auth": true }),
+		request("POST", "/login", 302, { "autter.request.auth": true }),
+		request("POST", "/orders", 500),
+		request("POST", "/orders", 422),
+		{ ...request("GET", "/redirects", 500), "autter.operation.outcome": "succeeded" },
+		{ "autter.event.type": "decoy", "autter.decoy.action": "took", "autter.decoy.client": visitor },
+		{ "autter.event.type": "rate_limit", "autter.rate_limit.action": "limited", "autter.rate_limit.client": visitor },
+		request("POST", "/login", 401, { "autter.request.auth": true, "autter.visitor": "" }),
+		request("GET", "/a", 404, { "autter.request.unmatched": true, "autter.visitor": "" }),
+	];
+	const res = await fetch(`${ingester.url}/v1/logs`, {
+		method: "POST",
+		headers: { authorization: `Bearer ${KEY}`, "content-type": "application/json" },
+		body: JSON.stringify({ resourceLogs: [{ resource: { attributes: [{ key: "service.name", value: { stringValue: service } }] }, scopeLogs: [{ logRecords: sent.map(record) }] }] }),
+	});
+	check(res.status === 200, "request summaries with a visitor are accepted", res.status);
+	const [stored] = await sql(`SELECT toString(countIf(visitor = '${visitor}')) AS n FROM ${DB}.runtime_logs FINAL WHERE service = '${service}'`);
+	check(Number(stored.n) === 14, "runtime_logs.visitor is filled from summaries, decoys and rate limits", stored);
+	const rows = await sql(`SELECT visitor, toString(sum(requests)) AS requests, toString(sum(unmatched)) AS unmatched, toString(sum(not_found)) AS not_found,
+		toString(sum(refused)) AS refused, toString(sum(sign_ins_failed)) AS sign_ins_failed, toString(sum(sign_ins_ok)) AS sign_ins_ok,
+		toString(sum(server_errors)) AS server_errors, toString(sum(traps)) AS traps, toString(uniqMerge(unmatched_routes)) AS unmatched_routes,
+		toString(uniqMerge(refused_routes)) AS refused_routes, toString(uniqMerge(error_routes)) AS error_routes
+		FROM ${DB}.runtime_visitor_1m WHERE service = '${service}' GROUP BY visitor ORDER BY visitor DESC`);
+	const expected = [
+		{ visitor, requests: "12", unmatched: "4", not_found: "1", refused: "1", sign_ins_failed: "1", sign_ins_ok: "1", server_errors: "1", traps: "1", unmatched_routes: "3", refused_routes: "1", error_routes: "1" },
+		{ visitor: "", requests: "1", unmatched: "0", not_found: "0", refused: "0", sign_ins_failed: "1", sign_ins_ok: "0", server_errors: "0", traps: "0", unmatched_routes: "0", refused_routes: "0", error_routes: "0" },
+	];
+	check(JSON.stringify(rows) === JSON.stringify(expected), "runtime_visitor_1m counts what each visitor did", rows);
+}
+
 async function main() {
 	console.log(`ClickHouse ${CH}, database ${DB}, user ${USER}`);
 	const [{ v: serverVersion }] = await sql("SELECT version() AS v");
@@ -363,6 +418,7 @@ async function main() {
 
 	console.log("\n— cache-aware LLM cost (migration 0024)");
 	await checkLlmCacheColumns(ingester, migrations);
+	await checkVisitors(ingester, migrations);
 
 	console.log("\n— 1. the same export sent twice (retry after a lost response)");
 	const e1 = exportFor("lost-response");

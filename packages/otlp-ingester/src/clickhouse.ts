@@ -24,6 +24,7 @@ import { lookupSourceMap, presentSourceMaps, type SourceMapKey } from "./source-
 import {
 	logTableDDL,
 	requestRollupTableDDL,
+	visitorRollupTableDDL,
 	type RuntimeLogRecord,
 } from "./logs.js";
 import {
@@ -210,6 +211,7 @@ export class ClickHouseStore {
 			// existing runtime_logs lacks until migrations run, so the view is
 			// created by migration 0014 alone (migrations also run on fresh DBs).
 			requestRollupTableDDL(db),
+			visitorRollupTableDDL(db), // likewise: its view is in 0026
 			sdkVersionTableDDL(db, metricsTtlDays),
 			ingesterInfoTableDDL(db),
 			ingestDropsTableDDL(db),
@@ -865,7 +867,7 @@ export class ClickHouseStore {
 				severity: row.severity, message: row.message, outcome: row.outcome, duration_ms: row.durationMs,
 				attributes: JSON.stringify(row.attributes), occurred_at: row.occurredAt.toISOString(),
 				kind: row.kind, request_id: row.requestId, route: row.route, status_code: row.statusCode,
-				error_code: row.errorCode, ai_cost_usd: row.aiCostUsd, ai_calls: row.aiCalls })) }, dedupToken);
+				error_code: row.errorCode, ai_cost_usd: row.aiCostUsd, ai_calls: row.aiCalls, visitor: row.visitor })) }, dedupToken);
 	}
 
 	async insertProfileSamples(ctx: IngestContext, samples: ProfileSample[]): Promise<void> {

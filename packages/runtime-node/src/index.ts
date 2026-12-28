@@ -86,6 +86,7 @@ export {
 	type AutterErrorResponseOptions,
 	type RuntimeRequestOptions,
 } from "./requests.js";
+export type { AutterAttackDetectionOptions } from "./attack-detection.js";
 export {
 	autterErrorHandler,
 	autterFastifyErrors,

@@ -131,6 +131,8 @@ Restart the app after you change one.
 
 When someone uses a planted key, Autter opens an incident with the **attack** badge. Its timeline shows which decoy the key came from, what the visitor did, what Autter expected next and what was closed. If the key was taken from one address and used from another, the incident says so.
 
+From `@autter/runtime-node` 1.24.0, `-edge` 1.9.0 and `-next` 1.16.0, some decoys also mention a page in a plain sentence, without writing out its path. A scanner has nothing to copy. A visitor who asks for that page has read the file and understood it, which is what an AI agent does, or a person. The incident then says **Likely AI-driven**.
+
 A single request for `/.env` opens nothing. Every server on the internet gets those. They stay in your logs, with the attribute `autter.event.type` set to `decoy`.
 
 Decoy requests are left out of your request counts and routes.
@@ -140,7 +142,7 @@ Decoy requests are left out of your request counts and routes.
 - People, scanners and AI agents that look for leaked configuration, keys, source code, backups and admin pages.
 - An attacker who changes address between finding a key and using it. The key gives them away.
 
-To slow down password guessing and other bursts from one visitor, add [rate limits](RATE-LIMITS.md). To turn away bots and countries, add [bot and country rules](ACCESS-RULES.md). To stop database, shell and file path injections, add [injection protection](INJECTION.md).
+To notice attackers on your real routes, turn on [attack detection](ATTACK-DETECTION.md). To slow down password guessing and other bursts from one visitor, add [rate limits](RATE-LIMITS.md). To turn away bots and countries, add [bot and country rules](ACCESS-RULES.md). To stop database, shell and file path injections, add [injection protection](INJECTION.md).
 
 Decoys do not stop traffic floods, attacks on your real routes, or someone who signs in with a real stolen password. It catches an attacker who looks around first, and it does not replace fixing the vulnerabilities themselves.
 
@@ -150,4 +152,4 @@ A vulnerability scanner reports the decoys as leaked files. Add its address to `
 
 ## Data
 
-A decoy record holds the decoy's path, the planted key's ID and a keyed hash of the visitor's address. It never holds the address, the key or the URL that was requested.
+A decoy record holds the decoy's path, whether the visitor followed a decoy's sentence, the planted key's ID and a keyed hash of the visitor's address. It never holds the address, the key or the URL that was requested.

@@ -183,7 +183,6 @@ test("behaviorStepOf reads only the autter:step name", () => {
 
 test("migration 0025 creates runtime_behavior_steps idempotently, after every earlier migration", () => {
 	const index = MIGRATIONS.findIndex((migration) => migration.id === "0025-behavior-steps");
-	assert.equal(index, MIGRATIONS.length - 1);
 	assert.equal(MIGRATIONS[index - 1]!.id, "0024-llm-cache-tokens");
 	const [statement] = MIGRATIONS[index]!.statements;
 	assert.equal(MIGRATIONS[index]!.statements.length, 1);

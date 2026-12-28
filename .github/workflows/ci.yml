@@ -362,6 +362,7 @@ jobs:
         run: |
           python -m pip install -r requirements.txt
           python -m unittest -v test_${{ matrix.suite }}_recipe.py
+          python ../../../adapters/python/test_attack_detection.py -v # with the framework installed
 
   dashboard:
     runs-on: blacksmith-4vcpu-ubuntu-2404

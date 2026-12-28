@@ -1,10 +1,13 @@
 import {
 	AccessRules,
+	AttackSignals,
 	DECOY_SECRET_MIN_LENGTH,
 	DecoyEngine,
 	RateLimiter,
+	attackAttributes,
 	withClient,
 	type AccessRuleOptions,
+	type AttackDetectionOptions,
 	type DecoyAnswer,
 	type DecoyEvent,
 	type DecoyOptions,
@@ -195,3 +198,39 @@ export const edgeAccessRules = (): EdgeGate<EdgeAccessRuleOptions> =>
 		const host = (request as { cf?: unknown }).cf ? "cloudflare" : variable(env, "VERCEL") ? "vercel" : undefined;
 		return new AccessRules({ ...options, ...(options.countryFrom || !host ? {} : { countryFrom: host }) }, variable(env, "AUTTER_ACCESS_RULES"));
 	}, "autter.access");
+
+/** `clientAddress` as for decoys: only needed outside Cloudflare Workers and Vercel. */
+export type EdgeAttackDetectionOptions = AttackDetectionOptions<Request>;
+
+type AtEnd = (status: number, route: string | null) => Record<string, string | boolean>;
+
+/** The attributes a request's summary gets when it ends. Never throws. */
+export function edgeAttackSignals(): (
+	request: Request,
+	options: boolean | EdgeAttackDetectionOptions | undefined,
+	secret: string | undefined,
+	env: unknown,
+) => Promise<AtEnd | null> {
+	let signals: AttackSignals | null = null;
+	let warned = false;
+	return async (request, options, secret, env) => {
+		if (!options) return null;
+		try {
+			const { clientAddress, ...rules }: EdgeAttackDetectionOptions = options === true ? {} : options;
+			signals ??= new AttackSignals(rules, variable(env, "AUTTER_ATTACK_DETECTION"));
+			const seen = signals.see(viewOf(request, env, clientAddress));
+			if (!seen) return null;
+			const usable = secret && secret.length >= DECOY_SECRET_MIN_LENGTH ? secret : null;
+			if (!usable && !warned) {
+				warned = true;
+				console.warn(
+					`[autter-runtime-edge] attack detection is off: it needs the ingest key or AUTTER_DECOY_SECRET (at least ${DECOY_SECRET_MIN_LENGTH} characters)`,
+				);
+			}
+			const hash = usable && seen.clientText ? (await signAll(usable, [seen.clientText]))(seen.clientText) : "";
+			return (status, route) => attackAttributes(seen, hash, { status, route });
+		} catch {
+			return null; // the summary is sent without them
+		}
+	};
+}

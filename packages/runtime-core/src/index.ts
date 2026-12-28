@@ -254,3 +254,4 @@ export {
 	type SqlDialect,
 } from "./injection.js";
 export { RateLimiter, withClient, type RateLimitOptions, type RateLimited } from "./rate-limit.js";
+export { AttackSignals, attackAttributes, type AttackDetectionOptions, type SeenRequest } from "./attack-signals.js";

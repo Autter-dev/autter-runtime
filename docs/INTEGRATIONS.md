@@ -322,6 +322,9 @@ def init_worker_tracing(**kwargs):
     CeleryInstrumentor().instrument()
 ```
 
+To be told when somebody attacks your app, also copy `attack_detection.py`
+and add its middleware: see [attack detection](ATTACK-DETECTION.md#python).
+
 ### Browser requests from another origin (CORS)
 
 When the browser tracker propagates traces to an API on another origin

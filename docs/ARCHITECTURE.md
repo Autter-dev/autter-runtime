@@ -79,6 +79,7 @@ bookkeeping in `runtime_archive_log` and stages days in `<table>_archive_stage`.
 | `runtime_sink_dead_letters` | ReplacingMergeTree(`dropped_at`) (0023) | `(org_id, repository_id, batch_id)` | 30 d |
 | `runtime_ingester_heartbeat` | ReplacingMergeTree(`checked_at`) (0023) | `(instance_id)` | 1 d |
 | `runtime_behavior_steps` | MergeTree (0025), by month | `(org_id, repository_id, toDate(ts), session_id, step_index)` | 30 d |
+| `runtime_visitor_1m` | AggregatingMergeTree (0026, fed by `runtime_visitor_1m_mv`) | `(bucket_at, org_id, repository_id, service, environment, visitor)` | 7 d |
 
 Profile uploads are server key authenticated, limited to 1 MiB, and decoded
 from symbolized pprof into at most 1,000 stack samples. Source map uploads
@@ -119,6 +120,7 @@ always kept (no sampling; `LOG_TTL_DAYS` is the volume knob). Migration
 | `status_code` | `http.response.status_code` | `0` when absent |
 | `error_code` | `autter.error.code` | only when it matches `CODE_PATTERN` |
 | `ai_cost_usd` / `ai_calls` | `autter.operation.ai` (`cost_usd`, `calls`) or the flattened `autter.operation.ai.*` keys | AI rollup per summary |
+| `visitor` (0026) | `autter.visitor`, or the `.client` of a decoy, injection, rate limit or access rule record | a keyed hash, only from apps with [attack detection](ATTACK-DETECTION.md) on |
 
 The full event (context, steps, inline `autter.operation.logs`) stays in the
 `attributes` JSON. `runtime_request_1m_mv` aggregates `kind = 'request'` rows

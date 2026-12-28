@@ -6,7 +6,7 @@ Each request an attacker sends can look harmless. What gives them away is all of
 
 With attack detection on, each request summary says which visitor sent it. Autter then follows each visitor over time and tells you when one of them behaves like an attacker, whether that is a person, a script or an AI agent.
 
-It is off until you turn it on, because with it the requests of ordinary visitors can be told apart too. It never blocks anyone. To block, see [decoys](DECOYS.md), [rate limits](RATE-LIMITS.md) and [injection protection](INJECTION.md).
+The setup guides turn it on for new apps. In an app you already have it is off until you add it, and updating the SDK never turns it on, because with it the requests of ordinary visitors can be told apart too. It never blocks anyone. To block, see [decoys](DECOYS.md), [rate limits](RATE-LIMITS.md) and [injection protection](INJECTION.md).
 
 ## Turn it on
 
@@ -113,7 +113,12 @@ app.use(autterRequests({
 
 If one visitor can reach several of your services, give all of them the same `AUTTER_DECOY_SECRET` (16 characters or more). Without it, each ingest key gives the visitor a different ID.
 
-Set `AUTTER_ATTACK_DETECTION=off` and restart to turn it off without a code change.
+## Turn it off
+
+- **Without a code change:** set `AUTTER_ATTACK_DETECTION=off` and restart. On Cloudflare Workers, set it as a variable of the Worker.
+- **For good:** remove `attackDetection` from your code, or the middleware in Python, and deploy.
+
+Request summaries keep working without the visitor's ID. Decoys, rate limits and injection protection have their own switches. What was recorded before goes away after the times in [What is recorded](#what-is-recorded).
 
 ## What Autter looks for
 

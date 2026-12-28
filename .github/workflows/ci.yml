@@ -12,7 +12,7 @@ jobs:
     # check and the Python adapter do not depend on the Node version, so
     # they run once, on 22.
     name: build (Node ${{ matrix.node }})
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -65,7 +65,7 @@ jobs:
     # (packages/otlp-ingester/scripts/clickhouse-e2e.mjs). Then source maps
     # end to end, from real bundler builds to stored occurrences
     # (e2e/sourcemaps/run.mjs).
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     services:
       clickhouse:
         image: clickhouse/clickhouse-server:24.8.14.39
@@ -134,7 +134,7 @@ jobs:
     # no collection, nothing in its log), with them (the named collection,
     # an archive pass by the ingester and archive-e2e through it, the key
     # nowhere but ClickHouse's environment), and with them removed again.
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     env:
       COMPOSE_FILE: docker-compose.yml:compose.ci.yml
       COMPOSE_PROJECT_NAME: autter-runtime
@@ -302,7 +302,7 @@ jobs:
     # key), `doctor` and `verify`, then every example with its own defaults, and the rows
     # each one sent read back from ClickHouse (scripts/examples-e2e.mjs and
     # examples/python/testing/compose_e2e.py).
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -337,7 +337,7 @@ jobs:
     # The always-on error adapter with the OpenTelemetry SDK installed, and
     # each Python recipe run for real against a stub OTLP receiver. No
     # services: Celery uses kombu's filesystem and memory transports.
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -365,7 +365,7 @@ jobs:
           python ../../../adapters/python/test_attack_detection.py -v # with the framework installed
 
   dashboard:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: dashboard

@@ -212,7 +212,8 @@ Then add request summaries and your framework's error hook:
 const { autterRequests, autterErrorHandler, autterFastifyErrors, autterKoa } = require("@autter/runtime-node");
 
 // Express
-app.use(autterRequests());            // first: request ids (x-request-id) and one summary per request
+app.set("trust proxy", 1);            // the number of proxies in front of your app; leave it out if there are none
+app.use(autterRequests({ attackDetection: true })); // first: request ids (x-request-id) and one summary per request
 // ... your routes and routers ...
 app.use(autterErrorHandler());        // after your routes, before your own error handlers
 
@@ -226,9 +227,13 @@ many requests one visitor can make, add [rate limits](RATE-LIMITS.md) before
 them: `app.use(autterRateLimit({ perMinute: 300 }))`. To turn away bots and
 countries, add [access rules](ACCESS-RULES.md) in the same place. To stop SQL,
 shell and file path injections, call
-[`autterInjection()`](INJECTION.md) once when the app starts. To be told when
-somebody attacks your real routes, pass `attackDetection: true` to
-`autterRequests()`; see [attack detection](ATTACK-DETECTION.md).
+[`autterInjection()`](INJECTION.md) once when the app starts.
+
+`attackDetection: true` tells you when somebody attacks your real routes. It
+records a keyed hash of each visitor's address, never the address, so mention it
+in your privacy notice. It is off unless you pass it: leave it out to go without,
+or set `AUTTER_ATTACK_DETECTION=off` and restart to turn it off later. For other
+frameworks and the proxy setting, see [attack detection](ATTACK-DETECTION.md).
 
 Each records the error on the request span and lets the framework handle it
 as before. On Express the SDK already records the error behind a 5xx without

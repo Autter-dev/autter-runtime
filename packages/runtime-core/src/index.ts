@@ -224,6 +224,7 @@ export {
 export {
 	DECOY_SECRET_MIN_LENGTH,
 	DecoyEngine,
+	trapOrigin,
 	isPrivateAddress,
 	type DecoyEvent,
 	type DecoyOptions,

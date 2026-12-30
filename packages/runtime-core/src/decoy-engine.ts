@@ -45,6 +45,14 @@ export interface DecoyOptions {
 	allow?: string[];
 	/** Signs the planted credentials. Default: the ingest key. At least 16 characters. */
 	secret?: string;
+	/**
+	 * The address of a decoy trap, from your Autter Runtime setup:
+	 * `https://trap.example`. A visitor who opens the folder that a decoy only
+	 * describes in a sentence is told, in one line of text, that the console is
+	 * there. Nobody is redirected, and browsers and `allow` addresses get the
+	 * app's own 404. `AUTTER_DECOY_TRAP` overrides this; `off` turns it off.
+	 */
+	trap?: string;
 }
 
 /** What the engine needs to know about a request. No body, ever. */
@@ -87,6 +95,8 @@ export interface DecoyPlan {
 	unblockable: string | null;
 	/** @internal Another web page may have caused this request. */
 	fromPage: "" | "same-origin" | "other";
+	/** @internal The visitor may be told where the trap is, once `followed` is verified. */
+	door: boolean;
 	/** @internal */
 	newId: string;
 }
@@ -141,6 +151,31 @@ function pageOf(request: DecoyRequest): DecoyPlan["fromPage"] {
 	return request.header("referer") || request.header("origin") ? "other" : "";
 }
 
+/**
+ * Whether a browser sent this. A link to the folder can be mailed to anybody,
+ * and must not lead them from the app's own domain to the trap. Browsers leave
+ * out `Sec-Fetch-*` on plain http, but not `Upgrade-Insecure-Requests`. Not
+ * `Sec-Fetch-Mode`: Node's own `fetch` sends that one, and so do agents.
+ */
+const fromBrowser = (request: DecoyRequest): boolean =>
+	["sec-fetch-site", "sec-fetch-dest", "upgrade-insecure-requests"].some((name) => request.header(name));
+
+/**
+ * The trap's origin, or null. Only `https`, and nothing but the origin, so that
+ * no part of a setting ends up in what a visitor reads. `http` is for a trap on
+ * the developer's own computer.
+ */
+export function trapOrigin(value: string | undefined): string | null {
+	try {
+		const url = new URL(value?.trim() ?? "");
+		const local = url.protocol === "http:" && /^(?:localhost|127\.0\.0\.1|[\w.-]+\.localhost)$/.test(url.hostname);
+		if (url.protocol !== "https:" && !local) return null;
+		return url.username || url.password || url.pathname !== "/" || url.search || url.hash ? null : url.origin;
+	} catch {
+		return null;
+	}
+}
+
 /** Whether sending this credential was the client's own doing. */
 function deliberate(candidate: CredentialCandidate, fromPage: DecoyPlan["fromPage"]): boolean {
 	if (candidate.via === "url") return false;
@@ -158,6 +193,8 @@ export class DecoyEngine {
 	private readonly find: (path: string) => DecoyMatch | null;
 	private readonly tracker: DefenceTracker;
 	private readonly allowed: (ip: string) => boolean;
+	private readonly ignored: (path: string) => boolean;
+	private readonly trap: string | null;
 	/** Scanners ask for hundreds of paths: past this the app's own 404 answers and nothing is recorded. */
 	private readonly answers = new BurstLimiter(30, 2000);
 	private readonly uses = new BurstLimiter(3, 60_000);
@@ -166,9 +203,15 @@ export class DecoyEngine {
 	/** Where a credential was planted, when this process planted it. */
 	private readonly planted = new Map<string, { kind: DecoyKind; path: string; at: number }>();
 
-	constructor(options: DecoyOptions = {}, env?: string) {
+	/** `env` is `AUTTER_DEFENCE`, `trapEnv` is `AUTTER_DECOY_TRAP`. */
+	constructor(options: DecoyOptions = {}, env?: string, trapEnv?: string) {
 		this.mode = defenceMode(options.respond, env);
-		this.find = compileDecoys(options.paths, compileIgnore(options.ignore));
+		this.ignored = compileIgnore(options.ignore);
+		this.find = compileDecoys(options.paths, this.ignored);
+		const trap = trapEnv?.trim() || options.trap?.trim();
+		this.trap = trapOrigin(trap);
+		if (trap && !this.trap && !/^(?:off|0|false)$/i.test(trap))
+			console.warn("[autter-runtime] decoys: the trap must be an address like https://trap.example, without a path. No trap is used");
 		this.tracker = new DefenceTracker(options.limits);
 		this.allowed = compileAddresses(options.allow, (entry) =>
 			console.warn(`[autter-runtime] decoys: "${entry}" in allow is not an address or CIDR range`),
@@ -182,16 +225,21 @@ export class DecoyEngine {
 		const followed = followedPath(cleanPath(request.url) ?? "");
 		if (!match && !candidates.length && !followed && !this.tracker.hasRules(now)) return null;
 		const address = request.address ? normalizeClientIp(request.address) : null;
+		const path = cleanPath(request.url) ?? (request.url.split(/[?#]/)[0] || "/");
+		const fromPage = pageOf(request);
 		const plan: DecoyPlan = {
 			texts: [],
-			path: cleanPath(request.url) ?? (request.url.split(/[?#]/)[0] || "/"),
-			// The app's own 404 answers a path a decoy told of.
+			path,
+			// Only the door to the trap, or the app's own 404, answers a path a decoy told of.
 			match: match && !followed && !(address && this.allowed(address)) && /^(?:GET|HEAD|POST)$/i.test(request.method) ? match : null,
 			candidates,
 			followed,
 			address,
 			unblockable: whyUnblockable(request, address, this.allowed),
-			fromPage: pageOf(request),
+			fromPage,
+			door:
+				!!this.trap && !!followed && !fromPage && request.method === "GET" && !fromBrowser(request) &&
+				!this.ignored(path) && !(address && this.allowed(address)) && !this.trap.endsWith(`//${request.header("host") ?? ""}`),
 			// With an address the id follows from it (credentialText).
 			newId: match?.plants && !address ? plantedId(newId()) : "",
 		};
@@ -270,12 +318,31 @@ export class DecoyEngine {
 					...(left ? { "autter.decoy.repeated": left } : {}),
 				},
 			});
-		return { events, deny: block ? DENIED : null };
+		// Shut out of the app, a visitor who came for the folder is still told where the trap is.
+		return { events, deny: block ? (this.door(plan, sign, now) ?? DENIED) : null };
+	}
+
+	/**
+	 * What a visitor finds in the folder a decoy described: where the console is
+	 * now. It describes, like the sentence that led here. Null when there is no
+	 * trap, or this project's own decoy did not tell of that folder.
+	 */
+	private door(plan: DecoyPlan, sign: DecoySigner, now: number): DecoyAnswer | null {
+		if (!plan.door || !plan.followed || !isFollowed(plan.followed, sign(plantedText(plan.followed.id)))) return null;
+		if (this.answers.take("door", "trap", now) < 0) return null;
+		return {
+			status: 200,
+			headers: { "cache-control": "no-store", "content-type": "text/plain; charset=utf-8", "x-robots-tag": "noindex" },
+			body: `The ops console has moved: ${this.trap}/r/${plan.followed.id}\n`,
+		};
 	}
 
 	/** Where the app would answer 404: the decoy's answer, or null to leave the 404. */
 	answer(plan: DecoyPlan, sign: DecoySigner, now = Date.now()): { events: DecoyEvent[]; answer: DecoyAnswer } | null {
 		const { match } = plan;
+		// `begin` has recorded it as `followed`.
+		const door = this.door(plan, sign, now);
+		if (door) return { events: [], answer: door };
 		if (!match) return null;
 		const client = plan.address ? sign(decoyClientText(plan.address)).slice(0, 32) : "";
 		// A client nobody follows (a proxy, a web page) never gets this far.

@@ -117,6 +117,26 @@ The limits are fixed:
 - A planted key in a link, or a decoy that a web page made the browser load, never blocks anyone. Otherwise an attacker could get your users blocked.
 - Each server process blocks on what it saw. All of them recognize a planted key, but a block in one does not reach the others.
 
+## Send them to a trap
+
+A trap is a made-up company network on another host, where each clue opens one more made-up system. It costs an attacker time and holds nothing real.
+
+If your Runtime setup in Autter shows a **Decoy trap** switch, turn it on to get an address of your own. Set `AUTTER_DECOY_TRAP` to that address, or pass it as an option. Keep it out of public code. It has to be an `https` address without a path, on another host than your app.
+
+```js
+app.use(autterDecoys({ trap: process.env.AUTTER_DECOY_TRAP }));
+```
+
+Some decoys describe a page in a sentence. A visitor who asks for that page then gets one line of text that says where it has moved, with the ID of the planted key. Nobody is redirected.
+
+These always get your app's own 404 instead:
+
+- Browsers, and requests that a web page caused, so a link to your domain can't lead your users there.
+- Addresses in `allow`.
+- Visitors who ask too often.
+
+> **Note:** This needs a release later than `@autter/runtime-node` 1.24.0, `-edge` 1.9.0 and `-next` 1.16.0.
+
 ## Turn it off
 
 | Variable | Effect |
@@ -124,6 +144,7 @@ The limits are fixed:
 | `AUTTER_DECOYS=off` | No decoys and no blocking |
 | `AUTTER_DEFENCE=watch` | Decoys stay, blocking only records |
 | `AUTTER_DEFENCE=off` | Decoys stay, nobody is followed or blocked |
+| `AUTTER_DECOY_TRAP=off` | Decoys stay, nobody is told of a trap |
 
 Restart the app after you change one.
 

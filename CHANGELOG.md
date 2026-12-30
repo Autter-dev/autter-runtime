@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Decoys: name a trap
+
+- New `trap` setting for decoys in `runtime-node`, `runtime-edge` and `runtime-next`, also read from `AUTTER_DECOY_TRAP`: the `https` address of a decoy trap, a made-up network on another host. A visitor who opens the page that a decoy only describes in a sentence is told where it "has moved". Browsers, addresses in `allow` and requests that a web page caused get your app's own 404, as before. Off unless you set it. See [Decoys](docs/DECOYS.md#send-them-to-a-trap).
+
 ## [1.29.0] - 2026-12-28
 
 Packages: `runtime-node` 1.24.0, `runtime-edge` 1.9.0, `runtime-next` 1.16.0, `otlp-ingester` 1.23.0. The other packages are unchanged. Upgrade the ingester first.

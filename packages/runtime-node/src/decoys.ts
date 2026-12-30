@@ -30,7 +30,8 @@ export type { DecoyOptions as AutterDecoyOptions } from "@autter/runtime-core";
  *
  * Without a secret (the ingest key, `secret`, or AUTTER_DECOY_SECRET) nothing
  * is planted, answered or blocked. `AUTTER_DECOYS=off` turns all of it off;
- * `AUTTER_DEFENCE=off` or `watch` only the blocking.
+ * `AUTTER_DEFENCE=off` or `watch` only the blocking. `AUTTER_DECOY_TRAP` is the
+ * address of a trap for visitors who follow a decoy, `off` for none.
  */
 
 interface DecoySlot {
@@ -55,7 +56,7 @@ const isOff = (value: string | undefined): boolean => /^(?:off|0|false)$/i.test(
 
 function activate(options: DecoyOptions): void {
 	slot.secret = options.secret ?? process.env.AUTTER_DECOY_SECRET ?? null;
-	slot.engine = isOff(process.env.AUTTER_DECOYS) ? null : new DecoyEngine(options, process.env.AUTTER_DEFENCE);
+	slot.engine = isOff(process.env.AUTTER_DECOYS) ? null : new DecoyEngine(options, process.env.AUTTER_DEFENCE, process.env.AUTTER_DECOY_TRAP);
 }
 
 let warned = false;
@@ -108,7 +109,7 @@ function decoyFor(request: () => DecoyRequest): DecoyAnswer | null {
 	if (!engine) return null;
 	try {
 		const plan: DecoyPlan | null = engine.plan(request(), newId);
-		if (!plan?.match) return null;
+		if (!plan?.match && !plan?.door) return null;
 		const sign = signer();
 		const served = sign && engine.answer(plan, sign);
 		if (!served) return null;

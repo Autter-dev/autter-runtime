@@ -22,6 +22,7 @@ const options = { secret: SECRET, respond: "block" };
 afterEach(() => {
 	delete process.env.AUTTER_DEFENCE;
 	delete process.env.AUTTER_DECOYS;
+	delete process.env.AUTTER_DECOY_TRAP;
 });
 
 async function listen(handler) {
@@ -168,4 +169,32 @@ test("an app behind a proxy it was not told about blocks nobody", async () => {
 	} finally {
 		await server.close();
 	}
+});
+
+test("AUTTER_DECOY_TRAP alone opens the door to the trap in every framework, and the visit is no traffic", async () => {
+	process.env.AUTTER_DECOY_TRAP = "https://trap.example";
+	for (const [name, start] of Object.entries(servers)) {
+		const runtime = captureRuntime();
+		const app = await start();
+		try {
+			const get = (path, headers = {}) => fetch(app.url + path, from(ATTACKER, headers)).then(async (r) => ({ status: r.status, body: await r.text() }));
+			const file = (await get("/.env")).body;
+			const folder = /in the folder (ops-[0-9a-f]{20})\./.exec(file)[1];
+			const told = await get(`/internal/${folder}`);
+			assert.equal(told.status, 200, name);
+			assert.equal(told.body, `The ops console has moved: https://trap.example/r/${folder.slice(4, 16)}\n`, name);
+			assert.notEqual((await get(`/internal/${folder}`, { "upgrade-insecure-requests": "1" })).status, 200, `${name}: a browser`);
+			assert.ok(decoyEvents(runtime).some((e) => e.attributes["autter.decoy.action"] === "followed"), name);
+		} finally {
+			await app.close();
+			runtime.restore?.();
+		}
+	}
+	const handler = autterFetchDecoys(async () => new Response("app 404", { status: 404 }), { secret: SECRET });
+	const ask = async (path) => (await handler(new Request(`https://app.test${path}`))).text();
+	const folder = /in the folder (ops-[0-9a-f]{20})\./.exec(await ask("/.env"))[1];
+	assert.match(await ask(`/internal/${folder}`), /trap\.example\/r\//);
+	process.env.AUTTER_DECOY_TRAP = "off";
+	const without = autterFetchDecoys(async () => new Response("app 404", { status: 404 }), { secret: SECRET, trap: "https://trap.example" });
+	assert.equal(await (await without(new Request(`https://app.test/internal/${folder}`))).text(), "app 404");
 });

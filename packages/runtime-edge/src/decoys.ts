@@ -120,7 +120,7 @@ export function edgeDecoys(): (
 			const secret = edgeSecret(options, apiKey, env);
 			if (!secret || secret.length < DECOY_SECRET_MIN_LENGTH) return null;
 			if (/^(?:off|0|false)$/i.test(variable(env, "AUTTER_DECOYS")?.trim() ?? "")) return null;
-			engine ??= new DecoyEngine(rules, variable(env, "AUTTER_DEFENCE"));
+			engine ??= new DecoyEngine(rules, variable(env, "AUTTER_DEFENCE"), variable(env, "AUTTER_DECOY_TRAP"));
 			const current = engine;
 			const plan: DecoyPlan | null = current.plan(viewOf(request, env, clientAddress), newId);
 			if (!plan) return null;

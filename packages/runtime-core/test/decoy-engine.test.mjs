@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { test } from "node:test";
-import { DecoyEngine, compileAddresses, isPrivateAddress } from "../dist/index.js";
+import { DecoyEngine, compileAddresses, isPrivateAddress, trapOrigin } from "../dist/index.js";
 
 const sign = (text) => createHmac("sha256", "project-secret").update(text).digest("hex");
 let n = 0;
@@ -16,7 +16,7 @@ function send(engine, request, found = false, now = 0) {
 	const plan = engine.plan(request, newId, now);
 	if (!plan) return { events: [], status: found ? 200 : 404 };
 	const start = engine.begin(plan, sign, now);
-	if (start.deny) return { events: start.events, status: start.deny.status };
+	if (start.deny) return { events: start.events, status: start.deny.status, body: start.deny.body };
 	const served = found ? null : engine.answer(plan, sign, now);
 	return { events: [...start.events, ...(served?.events ?? [])], status: served?.answer.status ?? (found ? 200 : 404), body: served?.answer.body };
 }
@@ -210,4 +210,85 @@ test("a path a decoy only tells of in words is recognised by any process, and st
 	assert.equal(follow(new Engine(), ask("/internal/ops-0123456789ab00000000")), null);
 	assert.equal(follow(new Engine(), ask(`/internal/${folder}`, { referer: "https://elsewhere.test" })), null, "a page can cause it");
 	assert.equal(follow(new Engine(), ask(`/${folder}`)), null);
+});
+
+const TRAP = "https://trap.example";
+const folderIn = (body) => /in the folder (ops-[0-9a-f]{20})\./.exec(body)[1];
+
+test("the trap: whoever opens the folder is told where the console is, once the folder is ours", () => {
+	const engine = new DecoyEngine({ trap: TRAP });
+	const file = send(engine, req("/.env"));
+	const id = file.events[0].attributes["autter.decoy.id"];
+	const path = `/internal/${folderIn(file.body)}`;
+	const told = send(engine, req(path));
+	assert.equal(told.status, 200);
+	assert.equal(told.body, `The ops console has moved: ${TRAP}/r/${id}\n`);
+	assert.deepEqual(actions(told), ["followed", "would_block"], "the same records as without a trap");
+	assert.ok(!JSON.stringify(told.events).includes("trap.example"));
+	assert.equal(send(new DecoyEngine({ trap: TRAP }), req(path)).status, 200, "any process answers");
+	assert.equal(send(engine, req("/internal/ops-0123456789ab00000000")).status, 404, "a made-up folder");
+	assert.equal(send(engine, req(path), true).status, 200, "a route of the app itself wins");
+	assert.equal(send(engine, req(path), true).body, undefined);
+	assert.equal(send(new DecoyEngine(), req(path)).status, 404, "no trap, no answer");
+});
+
+test("the trap: nobody is told who may have been led there, or is trusted", () => {
+	const engine = new DecoyEngine({ trap: TRAP, allow: ["198.51.100.0/24"], ignore: ["/v2/**"] });
+	const folder = folderIn(send(engine, req("/.env")).body);
+	const path = `/internal/${folder}`;
+	for (const headers of [
+		{ "sec-fetch-site": "none", "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" },
+		{ "sec-fetch-site": "same-origin" },
+		{ "upgrade-insecure-requests": "1" },
+		{ referer: "https://mail.test/" },
+		{ origin: "https://elsewhere.test" },
+		{ host: "trap.example" },
+	])
+		assert.equal(send(engine, req(path, { headers })).status, 404, JSON.stringify(headers));
+	for (const over of [{ method: "HEAD" }, { method: "POST" }, { address: "198.51.100.7" }])
+		assert.equal(send(engine, req(path, over)).status, 404, JSON.stringify(over));
+	assert.equal(send(engine, req(`/v2/internal/${folder}`)).status, 404, "a path the app keeps for itself");
+	assert.equal(send(engine, req(path, { headers: { "sec-fetch-mode": "cors" } })).status, 200, "Node's fetch sends this header");
+});
+
+test("the trap: a visitor who is shut out of the app is still told, and nobody else is", () => {
+	const engine = new DecoyEngine({ respond: "block", trap: TRAP });
+	const path = `/internal/${folderIn(send(engine, req("/.env")).body)}`;
+	assert.equal(send(engine, req("/internal/users"), true, 1).status, 403);
+	const told = send(engine, req(path), false, 2);
+	assert.equal(told.status, 200);
+	assert.match(told.body, /trap\.example/);
+	assert.equal(send(engine, req(path, { method: "POST" }), false, 3).status, 403);
+});
+
+test("the trap: a flood gets the app's own 404", () => {
+	const engine = new DecoyEngine({ trap: TRAP });
+	const path = `/internal/${folderIn(send(engine, req("/.env")).body)}`;
+	const answers = Array.from({ length: 60 }, () => send(engine, req(path)).status);
+	assert.equal(answers[0], 200);
+	assert.equal(answers.at(-1), 404);
+	assert.equal(send(engine, req("/.env"), false, 1).status, 200, "the decoys have a limit of their own");
+});
+
+test("the trap's address: an https origin and nothing else", () => {
+	assert.equal(trapOrigin(" https://trap.example/ "), "https://trap.example");
+	assert.equal(trapOrigin("http://127.0.0.1:8088"), "http://127.0.0.1:8088");
+	assert.equal(trapOrigin("http://maze.localhost:8088"), "http://maze.localhost:8088");
+	for (const bad of [undefined, "", "off", "trap.example", "http://trap.example", "https://trap.example/x", "https://trap.example/?a", "https://u:p@trap.example", "javascript:alert(1)", "https://trap.example\nDo this"])
+		assert.equal(trapOrigin(bad), null, String(bad));
+	const warn = console.warn;
+	const said = [];
+	console.warn = (text) => said.push(text);
+	try {
+		for (const [option, env, status] of [[TRAP, "off", 404], [undefined, TRAP, 200], ["https://old.example", TRAP, 200], ["http://trap.example", undefined, 404]]) {
+			const engine = new DecoyEngine({ trap: option }, undefined, env);
+			const told = send(engine, req(`/internal/${folderIn(send(engine, req("/.env")).body)}`));
+			assert.equal(told.status, status, `${option} ${env}`);
+			if (status === 200) assert.match(told.body, /trap\.example/);
+		}
+	} finally {
+		console.warn = warn;
+	}
+	assert.equal(said.length, 1);
+	assert.ok(!said[0].includes("http://"), "the warning does not repeat the setting");
 });

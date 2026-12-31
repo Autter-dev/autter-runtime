@@ -147,3 +147,19 @@ test("attack detection: the hash decoys carry, unmatched routes and sign-ins, on
 	assert.deepEqual(added(await run(true, { env: { AUTTER_ATTACK_DETECTION: "off" } })), []);
 	assert.equal((await run(true, { cf: null }))[0]["autter.visitor"], undefined, "no host to trust the header from");
 });
+
+test("the door to the trap, from the option or the binding, and not for a browser", async () => {
+	for (const [decoys, env] of [[{ trap: "https://trap.example" }, {}], [true, { AUTTER_DECOY_TRAP: "https://trap.example" }], [{ beforeHandler: true, trap: "https://trap.example" }, {}]]) {
+		const { send, events, summaries } = worker(decoys, { env });
+		const folder = /in the folder (ops-[0-9a-f]{20})\./.exec((await send("/.env")).body)[1];
+		const told = await send(`/internal/${folder}`);
+		assert.equal(told.status, 200);
+		assert.equal(told.body, `The ops console has moved: https://trap.example/r/${folder.slice(4, 16)}\n`);
+		assert.equal((await send(`/internal/${folder}`, { headers: { "sec-fetch-site": "none" } })).status, 404);
+		assert.deepEqual((await events()).map((e) => e["autter.decoy.action"]), ["took", "followed", "would_block"]);
+		assert.equal((await summaries()).length, 1, "only the browser's 404 is traffic");
+	}
+	const { send } = worker(true);
+	const folder = /in the folder (ops-[0-9a-f]{20})\./.exec((await send("/.env")).body)[1];
+	assert.equal((await send(`/internal/${folder}`)).status, 404);
+});

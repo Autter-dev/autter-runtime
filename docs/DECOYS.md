@@ -135,7 +135,7 @@ These always get your app's own 404 instead:
 - Addresses in `allow`.
 - Visitors who ask too often.
 
-> **Note:** This needs a release later than `@autter/runtime-node` 1.24.0, `-edge` 1.9.0 and `-next` 1.16.0.
+> **Note:** This needs `@autter/runtime-node` 1.25.0, `@autter/runtime-edge` 1.10.0 or `@autter/runtime-next` 1.17.0, or later.
 
 ## Turn it off
 
